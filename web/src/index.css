@@ -2257,6 +2257,34 @@ textarea:focus {
   background: var(--primary);
 }
 
+/* Dashboard giving card */
+.chart-card-link {
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.giving-card-total {
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-weight: 600;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.giving-card-meta {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 4px 0 12px;
+}
+
+.giving-goal-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  padding-bottom: 6px;
+}
+
 .ledger-entry-form {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
