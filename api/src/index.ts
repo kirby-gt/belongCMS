@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -35,7 +36,13 @@ app.use("/uploads/*", async (c, next) => {
 });
 app.use("/uploads/*", serveStatic({ root: "./" }));
 
-app.get("/health", (c) => c.json({ ok: true }));
+// The release version, read once from api/package.json, so you can check which
+// build a server is running.
+const { version } = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+) as { version: string };
+
+app.get("/health", (c) => c.json({ ok: true, version }));
 
 app.route("/auth", authRoutes);
 // Unauthenticated visitor self-check-in (QR code intake).
