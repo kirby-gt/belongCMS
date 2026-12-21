@@ -111,11 +111,20 @@ attendanceRoutes.delete("/services/:serviceId", async (c) => {
   return c.json({ ok: true });
 });
 
+const checkinSchema = z.object({
+  member_id: z.string().uuid(),
+  present: z.boolean().optional().default(true),
+});
+
 // Check in / mark present for a member at a service
 attendanceRoutes.post("/services/:serviceId/checkin", async (c) => {
   const orgId = (c.get("user") as AuthUser).organization_id;
   const serviceId = c.req.param("serviceId");
-  const { member_id, present } = await c.req.json();
+  const parsed = checkinSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) {
+    return c.json({ error: "Valid member_id is required" }, 400);
+  }
+  const { member_id, present } = parsed.data;
 
   const service = await query("select id from services where id = $1 and organization_id = $2", [serviceId, orgId]);
   if (!service[0]) return c.json({ error: "Not found" }, 404);
@@ -127,7 +136,7 @@ attendanceRoutes.post("/services/:serviceId/checkin", async (c) => {
      values ($1, $2, $3, $4)
      on conflict (service_id, member_id) do update set present = excluded.present
      returning *`,
-    [orgId, serviceId, member_id, present ?? true]
+    [orgId, serviceId, member_id, present]
   );
   return c.json(rows[0]);
 });

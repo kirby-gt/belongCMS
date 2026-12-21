@@ -11,12 +11,20 @@ if (JWT_SECRET.length < 32 || JWT_SECRET === "change-this-secret-in-production")
   );
 }
 
+export type UserRole = "admin" | "staff" | "leader" | "treasurer";
+
 export interface AuthUser {
   id: string;
   email: string;
-  role: "admin" | "staff" | "leader";
+  role: UserRole;
   organization_id: string;
   is_superadmin?: boolean;
+}
+
+declare module "hono" {
+  interface ContextVariableMap {
+    user: AuthUser;
+  }
 }
 
 export function signToken(user: AuthUser) {

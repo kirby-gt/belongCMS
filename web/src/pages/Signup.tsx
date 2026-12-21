@@ -29,9 +29,9 @@ export default function Signup() {
   return (
     <div className="login-page">
       <form className="login-card" onSubmit={handleSubmit}>
-        <img src="/logo.png" alt="Belong" className="login-logo login-logo-lg" />
+        <div className="brand auth-brand"><img src="/logo.png" alt="" className="brand-mark" />Belong</div>
         <h1>Start your free trial</h1>
-        <p className="subtitle">14 days free, no card required</p>
+        <p className="subtitle">30 days free, no card required</p>
         {error && <p className="error">{error}</p>}
         <label>Church / organization name</label>
         <input value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} required />

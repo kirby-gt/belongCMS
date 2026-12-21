@@ -1,16 +1,16 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
 import { api } from "./api";
 
-interface User {
+export interface User {
   id: string;
   name: string;
   email: string;
-  role: string;
+  role: "admin" | "staff" | "leader" | "treasurer";
   organization_id: string;
   is_superadmin?: boolean;
 }
 
-interface Organization {
+export interface Organization {
   id: string;
   name: string;
   slug: string;
@@ -22,14 +22,18 @@ interface Organization {
   subscribed_at: string | null;
   public_intake_token: string;
   public_intake_enabled: boolean;
+  currency?: string;
+  fiscal_year_start_month?: number;
 }
 
 interface AuthContextValue {
   user: User | null;
   organization: Organization | null;
   orgLoading: boolean;
+  orgError: string;
   login: (email: string, password: string) => Promise<void>;
   signup: (data: { organization_name: string; admin_name: string; email: string; password: string }) => Promise<void>;
+  acceptInvite: (token: string, password: string) => Promise<void>;
   logout: () => void;
   refreshOrganization: () => Promise<void>;
 }
@@ -38,22 +42,45 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(() => {
-    const stored = localStorage.getItem("user");
-    return stored ? JSON.parse(stored) : null;
+    try {
+      const stored = localStorage.getItem("user");
+      return stored ? JSON.parse(stored) : null;
+    } catch {
+      return null;
+    }
   });
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [orgLoading, setOrgLoading] = useState(true);
+  const [orgError, setOrgError] = useState("");
+
+  const logout = useCallback(() => {
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    setUser(null);
+    setOrganization(null);
+    setOrgError("");
+  }, []);
+
+  useEffect(() => {
+    const onUnauthorized = () => logout();
+    window.addEventListener("belong:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("belong:unauthorized", onUnauthorized);
+  }, [logout]);
 
   const refreshOrganization = useCallback(async () => {
     if (!localStorage.getItem("token")) {
       setOrganization(null);
+      setOrgError("");
       setOrgLoading(false);
       return;
     }
     setOrgLoading(true);
+    setOrgError("");
     try {
       const org = await api.getOrganization();
       setOrganization(org);
+    } catch (err: any) {
+      setOrgError(err?.message || "Could not load organization details");
     } finally {
       setOrgLoading(false);
     }
@@ -77,15 +104,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(res.user);
   }
 
-  function logout() {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
-    setUser(null);
-    setOrganization(null);
+  async function acceptInvite(token: string, password: string) {
+    const res = await api.acceptInvite(token, password);
+    localStorage.setItem("token", res.token);
+    localStorage.setItem("user", JSON.stringify(res.user));
+    setUser(res.user);
   }
 
   return (
-    <AuthContext.Provider value={{ user, organization, orgLoading, login, signup, logout, refreshOrganization }}>
+    <AuthContext.Provider
+      value={{ user, organization, orgLoading, orgError, login, signup, acceptInvite, logout, refreshOrganization }}
+    >
       {children}
     </AuthContext.Provider>
   );

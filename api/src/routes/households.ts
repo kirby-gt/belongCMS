@@ -46,3 +46,29 @@ householdRoutes.get("/:id/members", async (c) => {
   );
   return c.json(rows);
 });
+
+householdRoutes.patch("/:id", async (c) => {
+  const orgId = (c.get("user") as AuthUser).organization_id;
+  const id = c.req.param("id");
+  const parsed = householdSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) {
+    return c.json({ error: "Household name is required (max 120 characters; address max 300)" }, 400);
+  }
+  const rows = await query(
+    "update households set name = $3, address = $4 where id = $1 and organization_id = $2 returning *",
+    [id, orgId, parsed.data.name, parsed.data.address || null]
+  );
+  if (!rows[0]) return c.json({ error: "Household not found" }, 404);
+  return c.json(rows[0]);
+});
+
+householdRoutes.delete("/:id", async (c) => {
+  const orgId = (c.get("user") as AuthUser).organization_id;
+  const id = c.req.param("id");
+  const rows = await query<{ id: string }>(
+    "delete from households where id = $1 and organization_id = $2 returning id",
+    [id, orgId]
+  );
+  if (!rows[0]) return c.json({ error: "Household not found" }, 404);
+  return c.json({ ok: true });
+});

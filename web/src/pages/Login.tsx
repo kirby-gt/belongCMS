@@ -25,8 +25,7 @@ export default function Login() {
   return (
     <div className="login-page">
       <form className="login-card" onSubmit={handleSubmit}>
-        <img src="/logo.png" alt="Belong" className="login-logo" />
-        <h1>Belong</h1>
+        <h1 className="brand auth-brand"><img src="/logo.png" alt="" className="brand-mark" />Belong</h1>
         <p className="subtitle">Sign in to continue</p>
         {stateMessage && <p className="form-success">{stateMessage}</p>}
         {error && <p className="error">{error}</p>}

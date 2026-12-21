@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useAuth } from "../AuthContext";
 import { api } from "../api";
 import { renewalState } from "../subscription";
+import { useToast } from "../components/Toast";
 
 function daysLeft(trialEndsAt: string) {
   const ms = new Date(trialEndsAt).getTime() - Date.now();
@@ -20,10 +21,15 @@ const statusLabel: Record<string, string> = {
 };
 
 export default function Billing() {
-  const { organization, refreshOrganization } = useAuth();
+  const { user, organization, refreshOrganization } = useAuth();
+  const { notify } = useToast();
   const [reference, setReference] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const [currency, setCurrency] = useState(organization?.currency || "GYD");
+  const [fyMonth, setFyMonth] = useState(organization?.fiscal_year_start_month || 9);
+  const [savingSettings, setSavingSettings] = useState(false);
 
   if (!organization) return null;
 
@@ -116,6 +122,52 @@ export default function Billing() {
           </>
         )}
       </div>
+
+      {user?.role === "admin" && (
+        <div className="member-form" style={{ marginTop: 20 }}>
+          <h2>Church settings</h2>
+          <p style={{ color: "var(--text-muted)", fontSize: 14, marginBottom: 14 }}>
+            Configure your currency and financial year start month for Giving and the Church Ledger.
+          </p>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingSettings(true);
+              setError("");
+              try {
+                await api.updateOrgSettings({ currency: currency.trim().toUpperCase(), fiscal_year_start_month: fyMonth });
+                await refreshOrganization();
+                notify("Church settings saved");
+              } catch (err: any) {
+                setError(err?.message || "Failed to save settings");
+              } finally {
+                setSavingSettings(false);
+              }
+            }}
+          >
+            <div className="form-row">
+              <div>
+                <label>Currency code</label>
+                <input value={currency} maxLength={5} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
+              </div>
+              <div>
+                <label>Financial year starts in</label>
+                <select value={fyMonth} onChange={(e) => setFyMonth(Number(e.target.value))}>
+                  {[
+                    "January", "February", "March", "April", "May", "June",
+                    "July", "August", "September", "October", "November", "December",
+                  ].map((label, idx) => (
+                    <option key={label} value={idx + 1}>{label}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <button type="submit" className="btn-primary" disabled={savingSettings}>
+              {savingSettings ? "Saving…" : "Save settings"}
+            </button>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

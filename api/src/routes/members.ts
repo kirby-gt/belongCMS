@@ -2,8 +2,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { query, withTransaction } from "../db.js";
 import type { AuthUser } from "../auth.js";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, writeFile, unlink } from "node:fs/promises";
+import { basename, join } from "node:path";
 import crypto from "node:crypto";
 
 export const memberRoutes = new Hono();
@@ -42,7 +42,7 @@ memberRoutes.get("/", async (c) => {
 
   if (search) {
     params.push(`%${search}%`);
-    conditions.push(`m.full_name ilike $${params.length}`);
+    conditions.push(`(m.full_name ilike $${params.length} or coalesce(m.phone, '') ilike $${params.length} or coalesce(m.email, '') ilike $${params.length})`);
   }
   if (status) {
     params.push(status);
@@ -92,6 +92,143 @@ memberRoutes.get("/:id", async (c) => {
     [id]
   );
   return c.json({ ...rows[0], ministries });
+});
+
+memberRoutes.get("/:id/profile", async (c) => {
+  const user = c.get("user") as AuthUser;
+  const orgId = user.organization_id;
+  const id = c.req.param("id");
+
+  const rows = await query(
+    `select m.*,
+       to_char(m.date_of_birth, 'YYYY-MM-DD') as date_of_birth,
+       to_char(m.date_joined, 'YYYY-MM-DD') as date_joined,
+       to_char(m.baptism_date, 'YYYY-MM-DD') as baptism_date,
+       h.name as household_name,
+       h.address as household_address
+     from members m
+     left join households h on h.id = m.household_id
+     where m.id = $1 and m.organization_id = $2`,
+    [id, orgId]
+  );
+  const member = rows[0];
+  if (!member) return c.json({ error: "Not found" }, 404);
+
+  const [ministries, householdMembers, recentAttendance, statusHistory, notes] = await Promise.all([
+    query(
+      `select mi.id, mi.name from ministries mi
+       join member_ministries mm on mm.ministry_id = mi.id
+       where mm.member_id = $1 and mi.organization_id = $2
+       order by mi.name asc`,
+      [id, orgId]
+    ),
+    member.household_id
+      ? query(
+          `select id, full_name, membership_status, is_head_of_household, phone
+           from members
+           where household_id = $1 and organization_id = $2 and id != $3
+           order by is_head_of_household desc, full_name asc`,
+          [member.household_id, orgId, id]
+        )
+      : Promise.resolve([]),
+    query(
+      `select s.id as service_id, to_char(s.service_date, 'YYYY-MM-DD') as service_date,
+         s.service_type, s.name, a.present
+       from attendance a
+       join services s on s.id = a.service_id
+       where a.member_id = $1 and a.organization_id = $2
+       order by s.service_date desc
+       limit 12`,
+      [id, orgId]
+    ),
+    query(
+      `select id, old_status, new_status, changed_at
+       from member_status_history
+       where member_id = $1 and organization_id = $2
+       order by changed_at desc
+       limit 20`,
+      [id, orgId]
+    ),
+    query(
+      `select id, author_name, body, created_at
+       from member_notes
+       where member_id = $1 and organization_id = $2
+       order by created_at desc`,
+      [id, orgId]
+    ),
+  ]);
+
+  let giving_summary: { total: number; count: number; recent: any[] } | null = null;
+  if (user.role === "admin" || user.role === "treasurer") {
+    const [gTotal, gRecent] = await Promise.all([
+      query<{ total: string; count: number }>(
+        `select coalesce(sum(amount), 0)::numeric(12,2) as total, count(*)::int as count
+         from contributions
+         where organization_id = $1 and member_id = $2 and voided_at is null`,
+        [orgId, id]
+      ),
+      query(
+        `select co.id, to_char(co.received_on, 'YYYY-MM-DD') as received_on,
+           cc.name as category_name, co.amount::numeric(12,2) as amount, co.method, co.reference
+         from contributions co
+         join contribution_categories cc on cc.id = co.category_id
+         where co.organization_id = $1 and co.member_id = $2 and co.voided_at is null
+         order by co.received_on desc, co.created_at desc
+         limit 10`,
+        [orgId, id]
+      ),
+    ]);
+    giving_summary = {
+      total: Number(gTotal[0]?.total ?? 0),
+      count: gTotal[0]?.count ?? 0,
+      recent: gRecent.map((r) => ({ ...r, amount: Number(r.amount) })),
+    };
+  }
+
+  return c.json({
+    ...member,
+    ministries,
+    household_members: householdMembers,
+    recent_attendance: recentAttendance,
+    status_history: statusHistory,
+    notes,
+    giving_summary,
+  });
+});
+
+const noteSchema = z.object({
+  body: z.string().trim().min(1, "Note cannot be empty").max(2000),
+});
+
+memberRoutes.post("/:id/notes", async (c) => {
+  const user = c.get("user") as AuthUser;
+  const id = c.req.param("id");
+  const owned = await query("select id from members where id = $1 and organization_id = $2", [id, user.organization_id]);
+  if (!owned[0]) return c.json({ error: "Member not found" }, 404);
+
+  const parsed = noteSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message || "Note is required" }, 400);
+
+  const userRows = await query<{ name: string }>("select name from users where id = $1", [user.id]);
+  const rows = await query(
+    `insert into member_notes (organization_id, member_id, author_id, author_name, body)
+     values ($1, $2, $3, $4, $5)
+     returning id, author_name, body, created_at`,
+    [user.organization_id, id, user.id, userRows[0]?.name || "Team member", parsed.data.body]
+  );
+  return c.json(rows[0], 201);
+});
+
+memberRoutes.delete("/:id/notes/:noteId", async (c) => {
+  const orgId = (c.get("user") as AuthUser).organization_id;
+  const id = c.req.param("id");
+  const noteId = c.req.param("noteId");
+  const rows = await query<{ id: string }>(
+    "delete from member_notes where id = $1 and member_id = $2 and organization_id = $3 returning id",
+    [noteId, id, orgId]
+  );
+  if (!rows[0]) return c.json({ error: "Note not found" }, 404);
+  return c.json({ ok: true });
 });
 
 async function filterMinistryIdsForOrg(orgId: string, ministryIds: string[]): Promise<string[]> {
@@ -219,7 +356,16 @@ memberRoutes.put("/:id", async (c) => {
 memberRoutes.delete("/:id", async (c) => {
   const orgId = (c.get("user") as AuthUser).organization_id;
   const id = c.req.param("id");
-  await query("delete from members where id = $1 and organization_id = $2", [id, orgId]);
+  const removed = await withTransaction(async (client) => {
+    await client.query("select id from members where id=$1 and organization_id=$2 for update", [id, orgId]);
+    const linked = await client.query(
+      "select 1 from contributions where member_id=$1 and organization_id=$2 and voided_at is null limit 1", [id, orgId]
+    );
+    if (linked.rowCount) return false;
+    await client.query("delete from members where id=$1 and organization_id=$2", [id, orgId]);
+    return true;
+  });
+  if (!removed) return c.json({ error: "This member has linked records. Mark them inactive instead." }, 409);
   return c.json({ ok: true });
 });
 
@@ -242,7 +388,10 @@ memberRoutes.post("/:id/photo", async (c) => {
   const orgId = (c.get("user") as AuthUser).organization_id;
   const id = c.req.param("id");
 
-  const members = await query("select id from members where id = $1 and organization_id = $2", [id, orgId]);
+  const members = await query<{ id: string; photo_url: string | null }>(
+    "select id, photo_url from members where id = $1 and organization_id = $2",
+    [id, orgId]
+  );
   if (!members[0]) return c.json({ error: "Not found" }, 404);
 
   const formData = await c.req.parseBody();
@@ -273,6 +422,12 @@ memberRoutes.post("/:id/photo", async (c) => {
   const photoUrl = `/uploads/${orgId}/${fileName}`;
 
   await query("update members set photo_url = $1, updated_at = now() where id = $2 and organization_id = $3", [photoUrl, id, orgId]);
+
+  const oldUrl = members[0].photo_url;
+  if (oldUrl && oldUrl.startsWith(`/uploads/${orgId}/`)) {
+    const oldFile = basename(oldUrl);
+    await unlink(join(uploadDir, oldFile)).catch(() => {});
+  }
 
   return c.json({ photo_url: photoUrl });
 });

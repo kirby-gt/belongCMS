@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import QRCode from "qrcode";
 import { api } from "../api";
 import { useAuth } from "../AuthContext";
+import ContactLinks from "../components/ContactLinks";
+import { useToast } from "../components/Toast";
 
 interface Checkin {
   id: string;
@@ -11,6 +14,9 @@ interface Checkin {
   address: string | null;
   first_time: boolean | null;
   prayer_request: string | null;
+  status: "new" | "converted" | "dismissed";
+  converted_member_id: string | null;
+  converted_member_name: string | null;
   checked_in_at: string;
 }
 
@@ -20,8 +26,11 @@ function esc(s: string) {
 
 export default function Visitors() {
   const { organization, refreshOrganization } = useAuth();
+  const { notify } = useToast();
   const [qrDataUrl, setQrDataUrl] = useState("");
+  const [tab, setTab] = useState<"new" | "converted" | "dismissed">("new");
   const [checkins, setCheckins] = useState<Checkin[]>([]);
+  const [newCount, setNewCount] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
@@ -33,10 +42,13 @@ export default function Visitors() {
 
   const loadCheckins = useCallback(() => {
     api
-      .getVisitorCheckins("new")
-      .then((res) => setCheckins(res.data))
+      .getVisitorCheckins(tab)
+      .then((res) => {
+        setCheckins(res.data);
+        setNewCount(res.new_count ?? 0);
+      })
       .catch((err) => setError(err.message || "Failed to load check-ins"));
-  }, []);
+  }, [tab]);
 
   useEffect(() => {
     loadCheckins();
@@ -53,7 +65,7 @@ export default function Visitors() {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      /* clipboard blocked — the link is visible next to the button anyway */
+      /* clipboard blocked */
     }
   }
 
@@ -79,8 +91,6 @@ export default function Visitors() {
         `</body></html>`
     );
     w.document.close();
-    // Print from here rather than an inline <script> in the popup: the popup
-    // inherits this page's CSP, which blocks inline scripts.
     const img = w.document.querySelector("img");
     const doPrint = () => {
       w.focus();
@@ -95,30 +105,34 @@ export default function Visitors() {
     try {
       await api.setIntakeEnabled(!enabled);
       await refreshOrganization();
+      notify(enabled ? "Visitor intake paused" : "Visitor intake enabled", { tone: "info" });
     } catch (err: any) {
       setError(err.message || "Failed to update setting");
     }
   }
 
   async function rotate() {
-    if (!confirm("Regenerate the link? Any QR codes or links you've already printed or shared will stop working.")) {
+    if (!window.confirm("Regenerate the link? Any QR codes or links you've already printed or shared will stop working.")) {
       return;
     }
     setError("");
     try {
       await api.rotateIntakeToken();
       await refreshOrganization();
+      notify("Check-in link regenerated", { tone: "info" });
     } catch (err: any) {
       setError(err.message || "Failed to regenerate link");
     }
   }
 
-  async function convert(id: string) {
-    setBusyId(id);
+  async function convert(c: Checkin) {
+    setBusyId(c.id);
     setError("");
     try {
-      await api.convertVisitorCheckin(id);
-      setCheckins((cs) => cs.filter((c) => c.id !== id));
+      const member = await api.convertVisitorCheckin(c.id);
+      setCheckins((cs) => cs.filter((item) => item.id !== c.id));
+      setNewCount((n) => Math.max(0, n - 1));
+      notify(`${c.full_name} added as a Visitor`, { linkTo: `/members/${member.id}`, linkLabel: "View profile" });
     } catch (err: any) {
       setError(err.message || "Failed to add member");
     } finally {
@@ -132,6 +146,8 @@ export default function Visitors() {
     try {
       await api.dismissVisitorCheckin(id);
       setCheckins((cs) => cs.filter((c) => c.id !== id));
+      setNewCount((n) => Math.max(0, n - 1));
+      notify("Check-in dismissed", { tone: "info" });
     } catch (err: any) {
       setError(err.message || "Failed to dismiss");
     } finally {
@@ -186,14 +202,28 @@ export default function Visitors() {
         </div>
       </div>
 
-      <div className="page-header">
-        <h2 style={{ fontSize: 16, margin: 0 }}>
-          Pending check-ins{checkins.length ? ` (${checkins.length})` : ""}
-        </h2>
+      <div className="page-header" style={{ marginBottom: 12 }}>
+        <div className="admin-filters" style={{ margin: 0 }}>
+          <button type="button" className={tab === "new" ? "active" : ""} onClick={() => setTab("new")}>
+            Pending{newCount > 0 ? ` (${newCount})` : ""}
+          </button>
+          <button type="button" className={tab === "converted" ? "active" : ""} onClick={() => setTab("converted")}>
+            Converted
+          </button>
+          <button type="button" className={tab === "dismissed" ? "active" : ""} onClick={() => setTab("dismissed")}>
+            Dismissed
+          </button>
+        </div>
       </div>
 
       {checkins.length === 0 ? (
-        <div className="checkin-empty">No visitor check-ins waiting for review.</div>
+        <div className="checkin-empty">
+          {tab === "new"
+            ? "No visitor check-ins waiting for review."
+            : tab === "converted"
+              ? "No converted visitor check-ins yet."
+              : "No dismissed visitor check-ins."}
+        </div>
       ) : (
         <div className="table-wrap">
           <table className="data-table">
@@ -210,13 +240,16 @@ export default function Visitors() {
             <tbody>
               {checkins.map((c) => (
                 <tr key={c.id}>
-                  <td>{c.full_name}</td>
+                  <td><strong>{c.full_name}</strong></td>
                   <td>
                     {c.phone || c.email ? (
-                      <>
-                        {c.phone && <div>{c.phone}</div>}
-                        {c.email && <div>{c.email}</div>}
-                      </>
+                      <div className="contact-cell">
+                        <div>
+                          {c.phone && <div>{c.phone}</div>}
+                          {c.email && <div>{c.email}</div>}
+                        </div>
+                        <ContactLinks phone={c.phone} email={c.email} name={c.full_name.split(" ")[0]} compact />
+                      </div>
                     ) : (
                       "—"
                     )}
@@ -225,19 +258,25 @@ export default function Visitors() {
                   <td style={{ maxWidth: 260, whiteSpace: "normal" }}>{c.prayer_request || "—"}</td>
                   <td>{new Date(c.checked_in_at).toLocaleString()}</td>
                   <td>
-                    <div className="row-actions">
-                      <button
-                        type="button"
-                        className="primary"
-                        disabled={busyId === c.id}
-                        onClick={() => convert(c.id)}
-                      >
-                        Add as member
-                      </button>
-                      <button type="button" disabled={busyId === c.id} onClick={() => dismiss(c.id)}>
-                        Dismiss
-                      </button>
-                    </div>
+                    {tab === "new" ? (
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={busyId === c.id}
+                          onClick={() => convert(c)}
+                        >
+                          Add as member
+                        </button>
+                        <button type="button" disabled={busyId === c.id} onClick={() => dismiss(c.id)}>
+                          Dismiss
+                        </button>
+                      </div>
+                    ) : tab === "converted" && c.converted_member_id ? (
+                      <Link to={`/members/${c.converted_member_id}`} className="link-btn">
+                        View member
+                      </Link>
+                    ) : null}
                   </td>
                 </tr>
               ))}

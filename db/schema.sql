@@ -208,3 +208,172 @@ insert into member_status_history (organization_id, member_id, old_status, new_s
 select m.organization_id, m.id, null, m.membership_status, m.created_at
 from members m
 where not exists (select 1 from member_status_history h where h.member_id = m.id);
+
+-- Organization regional/financial settings
+alter table organizations add column if not exists currency text not null default 'GYD';
+alter table organizations add column if not exists fiscal_year_start_month integer not null default 9;
+
+-- Expand users.role to support 'treasurer' alongside admin/staff/leader.
+do $$
+declare
+  cname text;
+begin
+  select conname into cname
+  from pg_constraint
+  where conrelid = 'users'::regclass
+    and contype = 'c'
+    and pg_get_constraintdef(oid) like '%role%';
+  if cname is not null and not exists (
+    select 1 from pg_constraint
+    where conrelid = 'users'::regclass
+      and contype = 'c'
+      and pg_get_constraintdef(oid) like '%treasurer%'
+  ) then
+    execute format('alter table users drop constraint %I', cname);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'users'::regclass
+      and contype = 'c'
+      and pg_get_constraintdef(oid) like '%treasurer%'
+  ) then
+    alter table users add constraint users_role_check check (role in ('admin', 'staff', 'leader', 'treasurer'));
+  end if;
+end $$;
+
+-- Team invitations (Slice 1). Raw invite tokens are emailed once; only the
+-- SHA-256 hash is stored in the database.
+create table if not exists team_invites (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references organizations(id) on delete cascade,
+  name text not null,
+  email text not null,
+  role text not null check (role in ('staff', 'leader', 'treasurer')),
+  token_hash text not null unique,
+  invited_by uuid references users(id) on delete set null,
+  expires_at timestamptz not null,
+  accepted_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_team_invites_org on team_invites(organization_id);
+create index if not exists idx_team_invites_email on team_invites(lower(email));
+
+-- Pastoral follow-up notes per member.
+create table if not exists member_notes (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references organizations(id) on delete cascade,
+  member_id uuid not null references members(id) on delete cascade,
+  author_id uuid references users(id) on delete set null,
+  author_name text not null,
+  body text not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_member_notes_member on member_notes(organization_id, member_id, created_at desc);
+
+-- Giving / Contributions (Slices 3 & 4)
+create table if not exists contribution_categories (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references organizations(id) on delete cascade,
+  name text not null,
+  is_active boolean not null default true,
+  sort_order integer not null default 0,
+  goal_amount numeric(12,2),
+  created_at timestamptz not null default now(),
+  unique (organization_id, name)
+);
+
+create index if not exists idx_contrib_cats_org on contribution_categories(organization_id);
+
+alter table organizations add column if not exists starter_categories_seeded boolean not null default false;
+
+insert into contribution_categories (organization_id, name, sort_order)
+select o.id, s.name, s.ord
+from organizations o
+cross join (values ('Offering', 1), ('Tithes', 2), ('Building Fund', 3), ('Other Donations', 4), ('Alabaster', 5), ('Harvest', 6)) as s(name, ord)
+where not o.starter_categories_seeded
+  and not exists (select 1 from contribution_categories c where c.organization_id = o.id)
+on conflict (organization_id, name) do nothing;
+
+update organizations set starter_categories_seeded = true where not starter_categories_seeded;
+
+insert into contribution_categories (organization_id, name, sort_order)
+select o.id, 'Other Donations', 4 from organizations o
+where not exists (select 1 from contribution_categories c
+                  where c.organization_id = o.id and lower(c.name) = 'other donations')
+on conflict do nothing;
+
+create table if not exists contributions (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references organizations(id) on delete cascade,
+  member_id uuid references members(id) on delete set null,
+  category_id uuid not null references contribution_categories(id),
+  amount numeric(12,2) not null check (amount > 0),
+  received_on date not null,
+  method text not null check (method in ('cash', 'cheque', 'mmg', 'bank_transfer')),
+  reference text,
+  service_id uuid references services(id) on delete set null,
+  note text,
+  recorded_by uuid references users(id) on delete set null,
+  recorded_by_name text,
+  created_at timestamptz not null default now(),
+  voided_at timestamptz,
+  voided_by uuid references users(id) on delete set null,
+  voided_by_name text,
+  void_reason text
+);
+
+create index if not exists idx_contributions_org_date on contributions(organization_id, received_on desc);
+create index if not exists idx_contributions_member on contributions(organization_id, member_id);
+create index if not exists idx_contributions_category on contributions(organization_id, category_id);
+
+alter table contributions add column if not exists donor_name text;
+
+-- Annual Church Ledger (income, expenses, opening balance, bank vs cash at year end)
+create table if not exists ledger_years (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references organizations(id) on delete cascade,
+  start_year integer not null,
+  opening_balance numeric(12,2) not null default 0,
+  bank_balance numeric(12,2),
+  updated_at timestamptz not null default now(),
+  unique (organization_id, start_year)
+);
+
+create index if not exists idx_ledger_years_org on ledger_years(organization_id);
+
+create table if not exists ledger_entries (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references organizations(id) on delete cascade,
+  entry_date date not null,
+  entry_type text not null check (entry_type in ('income', 'expense')),
+  category text not null,
+  details text,
+  amount numeric(12,2) not null check (amount > 0),
+  reference text,
+  recorded_by uuid references users(id) on delete set null,
+  recorded_by_name text,
+  created_at timestamptz not null default now(),
+  voided_at timestamptz,
+  voided_by uuid references users(id) on delete set null,
+  voided_by_name text,
+  void_reason text
+);
+
+create index if not exists idx_ledger_entries_org_date on ledger_entries(organization_id, entry_date desc);
+
+-- Gifts stay in Giving. Each day's active gifts appear once per fund, without donor details.
+create or replace view ledger_activity as
+select id::text, organization_id, entry_date, entry_type, category, details, amount,
+       reference, recorded_by_name, created_at, voided_at, voided_by_name, void_reason,
+       'manual'::text as source, null::uuid as giving_category_id
+from ledger_entries
+union all
+select 'giving:' || c.category_id || ':' || c.received_on, c.organization_id, c.received_on,
+       'income', cat.name, count(*) || case when count(*) = 1 then ' gift' else ' gifts' end,
+       sum(c.amount), null, null, max(c.created_at), null, null, null, 'giving', c.category_id
+from contributions c
+join contribution_categories cat on cat.id = c.category_id and cat.organization_id = c.organization_id
+where c.voided_at is null
+group by c.organization_id, c.received_on, c.category_id, cat.name;

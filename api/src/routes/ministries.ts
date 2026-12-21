@@ -40,3 +40,45 @@ ministryRoutes.post("/", async (c) => {
     throw err;
   }
 });
+
+ministryRoutes.get("/:id/members", async (c) => {
+  const orgId = (c.get("user") as AuthUser).organization_id;
+  const id = c.req.param("id");
+  const rows = await query(
+    `select m.* from members m
+     join member_ministries mm on mm.member_id = m.id
+     where mm.ministry_id = $1 and m.organization_id = $2
+     order by m.full_name asc`,
+    [id, orgId]
+  );
+  return c.json(rows);
+});
+
+ministryRoutes.patch("/:id", async (c) => {
+  const orgId = (c.get("user") as AuthUser).organization_id;
+  const id = c.req.param("id");
+  const parsed = ministrySchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: "Ministry name is required (max 100 characters)" }, 400);
+  try {
+    const rows = await query(
+      "update ministries set name = $3 where id = $1 and organization_id = $2 returning *",
+      [id, orgId, parsed.data.name]
+    );
+    if (!rows[0]) return c.json({ error: "Ministry not found" }, 404);
+    return c.json(rows[0]);
+  } catch (err: any) {
+    if (err?.code === "23505") return c.json({ error: "A ministry with that name already exists" }, 409);
+    throw err;
+  }
+});
+
+ministryRoutes.delete("/:id", async (c) => {
+  const orgId = (c.get("user") as AuthUser).organization_id;
+  const id = c.req.param("id");
+  const rows = await query<{ id: string }>(
+    "delete from ministries where id = $1 and organization_id = $2 returning id",
+    [id, orgId]
+  );
+  if (!rows[0]) return c.json({ error: "Ministry not found" }, 404);
+  return c.json({ ok: true });
+});

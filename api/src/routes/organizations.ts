@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import crypto from "node:crypto";
 import { query } from "../db.js";
-import type { AuthUser } from "../auth.js";
+import { requireRole, type AuthUser } from "../auth.js";
 import { sendEmail, paymentSubmittedAlertEmail } from "../mailer.js";
 
 export const organizationRoutes = new Hono();
@@ -16,7 +16,7 @@ organizationRoutes.get("/me", async (c) => {
   const rows = await query(
     `select id, name, slug, plan_status, trial_ends_at, current_period_end,
             payment_reference, payment_submitted_at, subscribed_at, created_at,
-            public_intake_token, public_intake_enabled
+            public_intake_token, public_intake_enabled, currency, fiscal_year_start_month
      from organizations where id = $1`,
     [user.organization_id]
   );
@@ -85,6 +85,29 @@ organizationRoutes.post("/intake/toggle", async (c) => {
     `update organizations set public_intake_enabled = $2 where id = $1
      returning public_intake_token, public_intake_enabled`,
     [user.organization_id, enabled]
+  );
+  return c.json(rows[0]);
+});
+
+const settingsSchema = z.object({
+  name: z.string().trim().min(1).max(160).optional(),
+  currency: z.string().trim().min(3).max(5).toUpperCase().optional(),
+  fiscal_year_start_month: z.number().int().min(1).max(12).optional(),
+});
+
+organizationRoutes.patch("/settings", requireRole("admin"), async (c) => {
+  const user = c.get("user") as AuthUser;
+  const parsed = settingsSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || "Invalid settings" }, 400);
+  }
+  const fields = Object.keys(parsed.data) as (keyof typeof parsed.data)[];
+  if (!fields.length) return c.json({ error: "Nothing to update" }, 400);
+  const setClause = fields.map((f, i) => `${f} = $${i + 2}`).join(", ");
+  const rows = await query(
+    `update organizations set ${setClause} where id = $1
+     returning id, name, slug, currency, fiscal_year_start_month`,
+    [user.organization_id, ...fields.map((f) => parsed.data[f])]
   );
   return c.json(rows[0]);
 });

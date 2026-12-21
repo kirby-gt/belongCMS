@@ -338,3 +338,57 @@ reportRoutes.get("/ministry-roster", async (c) => {
     ministries,
   });
 });
+
+// ---------------------------------------------------------------------------
+// Growth & conversion pipeline — reads member_status_history to show new
+// enrolments and transitions (e.g. Visitor -> New convert -> Member).
+// ---------------------------------------------------------------------------
+reportRoutes.get("/growth", async (c) => {
+  const orgId = (c.get("user") as AuthUser).organization_id;
+  const start = c.req.query("start");
+  const end = c.req.query("end");
+  if (!start || !end || !DATE_RE.test(start) || !DATE_RE.test(end) || start > end) {
+    return c.json({ error: "start and end are required as YYYY-MM-DD, with start <= end" }, 400);
+  }
+
+  const [enrolments, transitions, monthly] = await Promise.all([
+    query<{ new_status: string; count: number }>(
+      `select new_status, count(*)::int as count
+       from member_status_history
+       where organization_id = $1 and old_status is null
+         and changed_at::date >= $2::date and changed_at::date <= $3::date
+       group by new_status`,
+      [orgId, start, end]
+    ),
+    query<{ old_status: string; new_status: string; count: number }>(
+      `select old_status, new_status, count(*)::int as count
+       from member_status_history
+       where organization_id = $1 and old_status is not null
+         and changed_at::date >= $2::date and changed_at::date <= $3::date
+       group by old_status, new_status
+       order by count desc`,
+      [orgId, start, end]
+    ),
+    query<{ month: string; enrolled: number; converted_to_member: number; converted_to_new_convert: number }>(
+      `select to_char(date_trunc('month', changed_at), 'YYYY-MM') as month,
+         count(*) filter (where old_status is null)::int as enrolled,
+         count(*) filter (where old_status is not null and new_status = 'Member')::int as converted_to_member,
+         count(*) filter (where old_status is not null and new_status = 'New convert')::int as converted_to_new_convert
+       from member_status_history
+       where organization_id = $1
+         and changed_at::date >= $2::date and changed_at::date <= $3::date
+       group by 1
+       order by 1 asc`,
+      [orgId, start, end]
+    ),
+  ]);
+
+  return c.json({
+    generated_at: new Date().toISOString(),
+    start,
+    end,
+    enrolments,
+    transitions,
+    monthly,
+  });
+});

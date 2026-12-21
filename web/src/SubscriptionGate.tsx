@@ -3,9 +3,26 @@ import { useAuth } from "./AuthContext";
 import { hasAccess } from "./subscription";
 
 export default function SubscriptionGate() {
-  const { organization, orgLoading } = useAuth();
+  const { organization, orgLoading, orgError, refreshOrganization } = useAuth();
 
-  if (orgLoading || !organization) return null;
+  if (orgLoading) {
+    return <div className="page">Loading…</div>;
+  }
+
+  if (orgError || !organization) {
+    return (
+      <div className="gate-page">
+        <div className="gate-card">
+          <img src="/logo.png" alt="Belong" className="login-logo" />
+          <h1>Couldn't load your church</h1>
+          <p className="subtitle">{orgError || "Please try again or sign back in."}</p>
+          <button type="button" className="btn-primary" onClick={() => refreshOrganization()}>
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (hasAccess(organization)) return <Outlet />;
 

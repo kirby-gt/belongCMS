@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
+import AuthImage from "../components/AuthImage";
+import { useToast } from "../components/Toast";
 
 const emptyForm = {
   full_name: "",
@@ -17,6 +19,7 @@ const emptyForm = {
   emergency_contact_name: "",
   emergency_contact_phone: "",
   household_id: "",
+  is_head_of_household: false,
   ministry_ids: [] as string[],
   photo_url: "",
 };
@@ -25,6 +28,7 @@ export default function MemberForm() {
   const { id } = useParams();
   const isEdit = Boolean(id);
   const navigate = useNavigate();
+  const { notify } = useToast();
   const [form, setForm] = useState({ ...emptyForm });
   const [households, setHouseholds] = useState<any[]>([]);
   const [ministries, setMinistries] = useState<any[]>([]);
@@ -33,27 +37,33 @@ export default function MemberForm() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [pendingPhoto, setPendingPhoto] = useState<File | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
-    api.getHouseholds().then(setHouseholds);
+    api.getHouseholds().then(setHouseholds).catch(() => {});
     api
       .getMinistries()
       .then(setMinistries)
       .catch((err) => setMinistriesError(err.message || "Couldn't load ministries"));
     if (isEdit && id) {
-      api.getMember(id).then((m) =>
-        setForm({
-          ...emptyForm,
-          ...m,
-          date_of_birth: m.date_of_birth?.slice(0, 10) || "",
-          date_joined: m.date_joined?.slice(0, 10) || "",
-          baptism_date: m.baptism_date?.slice(0, 10) || "",
-          household_id: m.household_id || "",
-          ministry_ids: m.ministries?.map((mi: any) => mi.id) || [],
-        })
-      );
+      api
+        .getMember(id)
+        .then((m) =>
+          setForm({
+            ...emptyForm,
+            ...m,
+            date_of_birth: m.date_of_birth?.slice(0, 10) || "",
+            date_joined: m.date_joined?.slice(0, 10) || "",
+            baptism_date: m.baptism_date?.slice(0, 10) || "",
+            household_id: m.household_id || "",
+            is_head_of_household: Boolean(m.is_head_of_household),
+            ministry_ids: m.ministries?.map((mi: any) => mi.id) || [],
+          })
+        )
+        .catch((err) => setError(err.message || "Failed to load member"));
     }
-  }, [id]);
+  }, [id, isEdit]);
 
   function update(field: string, value: any) {
     setForm((f) => ({ ...f, [field]: value }));
@@ -63,23 +73,40 @@ export default function MemberForm() {
     setForm((f) => ({
       ...f,
       ministry_ids: f.ministry_ids.includes(ministryId)
-        ? f.ministry_ids.filter((id) => id !== ministryId)
+        ? f.ministry_ids.filter((mid) => mid !== ministryId)
         : [...f.ministry_ids, ministryId],
     }));
   }
 
   async function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file || !id) return; // Must save the member first before uploading
+    if (!file) return;
+    if (!id) {
+      setPendingPhoto(file);
+      return;
+    }
     setUploading(true);
     setError("");
     try {
       const res = await api.uploadMemberPhoto(id, file);
       update("photo_url", res.photo_url);
+      notify("Photo updated");
     } catch (err: any) {
       setError(err.message || "Failed to upload photo");
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!id) return;
+    try {
+      await api.deleteMember(id);
+      notify(`${form.full_name} removed`, { tone: "info" });
+      navigate("/members");
+    } catch (err: any) {
+      setError(err.message || "Failed to delete member");
+      setConfirmDelete(false);
     }
   }
 
@@ -106,10 +133,16 @@ export default function MemberForm() {
 
       if (isEdit && id) {
         await api.updateMember(id, payload);
+        notify("Member saved");
+        navigate(`/members/${id}`);
       } else {
-        await api.createMember(payload);
+        const created = await api.createMember(payload);
+        if (pendingPhoto) {
+          await api.uploadMemberPhoto(created.id, pendingPhoto).catch(() => {});
+        }
+        notify("Member added", { linkTo: `/members/${created.id}`, linkLabel: "View profile" });
+        navigate(`/members/${created.id}`);
       }
-      navigate("/members");
     } catch (err: any) {
       setError(err.message || "Failed to save member");
     } finally {
@@ -119,32 +152,59 @@ export default function MemberForm() {
 
   return (
     <div className="page">
-      <h1>{isEdit ? "Edit member" : "New member"}</h1>
-      {error && <p className="error">{error}</p>}
+      <Link to={isEdit && id ? `/members/${id}` : "/members"} className="link-btn back-link">
+        ‹ {isEdit ? "Back to profile" : "All members"}
+      </Link>
 
-      {isEdit && (
-        <div className="photo-block">
-          {form.photo_url ? (
-            <img
-              className="photo-thumb"
-              src={`${import.meta.env.VITE_API_URL || "http://localhost:3001"}${form.photo_url}`}
-              alt="Profile"
-            />
-          ) : (
-            <div className="photo-thumb photo-thumb-empty">No photo</div>
-          )}
-          <label className="photo-upload-btn">
-            {uploading ? "Uploading…" : "Upload photo"}
-            <input type="file" accept="image/*" onChange={handlePhotoChange} disabled={uploading} />
-          </label>
+      <div className="page-header">
+        <h1>{isEdit ? "Edit member" : "New member"}</h1>
+        {isEdit && !confirmDelete && (
+          <button type="button" className="link-btn danger-link" onClick={() => setConfirmDelete(true)}>
+            Delete member
+          </button>
+        )}
+      </div>
+
+      {confirmDelete && (
+        <div className="confirm-bar">
+          <span>Permanently delete <strong>{form.full_name}</strong> and their attendance records?</span>
+          <div className="row-actions">
+            <button type="button" className="danger-solid" onClick={handleDelete}>
+              Yes, delete
+            </button>
+            <button type="button" onClick={() => setConfirmDelete(false)}>
+              Cancel
+            </button>
+          </div>
         </div>
       )}
+
+      {error && <p className="error">{error}</p>}
+
+      <div className="photo-block">
+        {form.photo_url ? (
+          <AuthImage
+            className="photo-thumb"
+            src={form.photo_url}
+            alt="Profile"
+            fallback={<div className="photo-thumb photo-thumb-empty">No photo</div>}
+          />
+        ) : (
+          <div className="photo-thumb photo-thumb-empty">
+            {pendingPhoto ? pendingPhoto.name.slice(0, 12) : "No photo"}
+          </div>
+        )}
+        <label className="photo-upload-btn">
+          {uploading ? "Uploading…" : form.photo_url || pendingPhoto ? "Change photo" : "Upload photo"}
+          <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handlePhotoChange} disabled={uploading} />
+        </label>
+      </div>
 
       <form className="member-form" onSubmit={handleSubmit}>
         <h2>Personal info</h2>
         <div className="form-row">
           <div>
-            <label>Full name</label>
+            <label>Full name *</label>
             <input required value={form.full_name} onChange={(e) => update("full_name", e.target.value)} />
           </div>
           <div>
@@ -177,7 +237,7 @@ export default function MemberForm() {
         <div className="form-row">
           <div>
             <label>Phone</label>
-            <input value={form.phone} onChange={(e) => update("phone", e.target.value)} />
+            <input type="tel" value={form.phone} onChange={(e) => update("phone", e.target.value)} />
           </div>
           <div>
             <label>Email (optional)</label>
@@ -250,6 +310,14 @@ export default function MemberForm() {
           value={newHouseholdName}
           onChange={(e) => setNewHouseholdName(e.target.value)}
         />
+        <label className="checkbox-item" style={{ marginTop: 4, marginBottom: 14 }}>
+          <input
+            type="checkbox"
+            checked={form.is_head_of_household}
+            onChange={(e) => update("is_head_of_household", e.target.checked)}
+          />
+          Head of household
+        </label>
 
         <h2>Emergency contact</h2>
         <div className="form-row">
@@ -259,13 +327,18 @@ export default function MemberForm() {
           </div>
           <div>
             <label>Phone</label>
-            <input value={form.emergency_contact_phone} onChange={(e) => update("emergency_contact_phone", e.target.value)} />
+            <input type="tel" value={form.emergency_contact_phone} onChange={(e) => update("emergency_contact_phone", e.target.value)} />
           </div>
         </div>
 
-        <button type="submit" className="btn-primary" disabled={saving}>
-          {saving ? "Saving…" : "Save member"}
-        </button>
+        <div className="form-actions">
+          <button type="submit" className="btn-primary" disabled={saving}>
+            {saving ? "Saving…" : "Save member"}
+          </button>
+          <Link to={isEdit && id ? `/members/${id}` : "/members"} className="btn-secondary">
+            Cancel
+          </Link>
+        </div>
       </form>
     </div>
   );

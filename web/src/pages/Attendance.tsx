@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../api";
+import { currentMonthISO, parseDateOnly, todayISO } from "../format";
 import StatCard from "../components/charts/StatCard";
+import { useToast } from "../components/Toast";
 
 interface ServiceFigures {
   id: string;
@@ -35,18 +37,8 @@ interface RosterRow {
 
 const SERVICE_TYPES = ["Sunday", "Midweek", "Special"];
 
-function todayISO() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-function currentMonthISO() {
-  return todayISO().slice(0, 7);
-}
-
 function formatServiceDate(date: string) {
-  const [y, mo, d] = date.split("-").map(Number);
-  return new Date(y, mo - 1, d).toLocaleDateString(undefined, {
+  return parseDateOnly(date).toLocaleDateString(undefined, {
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -62,10 +54,8 @@ export default function Attendance() {
   const [month, setMonth] = useState(currentMonthISO());
   const [summary, setSummary] = useState<MonthlySummary | null>(null);
   const [error, setError] = useState("");
-
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  // Add-service form
   const [newDate, setNewDate] = useState(todayISO());
   const [newType, setNewType] = useState("Sunday");
   const [newName, setNewName] = useState("");
@@ -202,9 +192,11 @@ export default function Attendance() {
 }
 
 function ServiceDetail({ serviceId, onBack }: { serviceId: string; onBack: () => void }) {
+  const { notify } = useToast();
   const [detail, setDetail] = useState<ServiceFigures | null>(null);
   const [roster, setRoster] = useState<RosterRow[]>([]);
   const [search, setSearch] = useState("");
+  const [filterMode, setFilterMode] = useState<"all" | "present" | "absent">("all");
   const [error, setError] = useState("");
 
   const [nameInput, setNameInput] = useState("");
@@ -233,12 +225,18 @@ function ServiceDetail({ serviceId, onBack }: { serviceId: string; onBack: () =>
   }, [serviceId, loadDetail]);
 
   const presentCount = roster.filter((r) => r.present).length;
+  const absentCount = roster.length - presentCount;
   const visitorsPresent = roster.filter((r) => r.present && r.membership_status === "Visitor").length;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return q ? roster.filter((r) => r.full_name.toLowerCase().includes(q)) : roster;
-  }, [roster, search]);
+    return roster.filter((r) => {
+      if (filterMode === "present" && !r.present) return false;
+      if (filterMode === "absent" && r.present) return false;
+      if (q && !r.full_name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [roster, search, filterMode]);
 
   async function toggle(memberId: string, present: boolean) {
     setError("");
@@ -263,6 +261,7 @@ function ServiceDetail({ serviceId, onBack }: { serviceId: string; onBack: () =>
         visitor_count: trimmed === "" ? null : Math.max(0, Math.floor(Number(trimmed) || 0)),
       });
       loadDetail();
+      notify("Service details saved");
     } catch (e: any) {
       setError(e.message || "Failed to save");
     } finally {
@@ -271,9 +270,10 @@ function ServiceDetail({ serviceId, onBack }: { serviceId: string; onBack: () =>
   }
 
   async function removeService() {
-    if (!confirm("Delete this service and its attendance records? This cannot be undone.")) return;
+    if (!window.confirm("Delete this service and its attendance records? This cannot be undone.")) return;
     try {
       await api.deleteService(serviceId);
+      notify("Service deleted", { tone: "info" });
       onBack();
     } catch (e: any) {
       setError(e.message || "Failed to delete service");
@@ -335,13 +335,24 @@ function ServiceDetail({ serviceId, onBack }: { serviceId: string; onBack: () =>
         <StatCard label="Visitors — present & 'Visitor'" value={visitorsPresent} />
       </div>
 
-      <div className="filters">
+      <div className="filters" style={{ alignItems: "center" }}>
         <input
           type="text"
           placeholder="Search members"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        <div className="admin-filters" style={{ margin: 0 }}>
+          <button type="button" className={filterMode === "all" ? "active" : ""} onClick={() => setFilterMode("all")}>
+            All ({roster.length})
+          </button>
+          <button type="button" className={filterMode === "present" ? "active" : ""} onClick={() => setFilterMode("present")}>
+            Present ({presentCount})
+          </button>
+          <button type="button" className={filterMode === "absent" ? "active" : ""} onClick={() => setFilterMode("absent")}>
+            Not checked in ({absentCount})
+          </button>
+        </div>
       </div>
 
       <div className="table-wrap">
@@ -357,13 +368,17 @@ function ServiceDetail({ serviceId, onBack }: { serviceId: string; onBack: () =>
             {filtered.length === 0 && (
               <tr>
                 <td colSpan={3} className="table-empty">
-                  No members found.
+                  No members match.
                 </td>
               </tr>
             )}
             {filtered.map((r) => (
-              <tr key={r.member_id}>
-                <td>
+              <tr
+                key={r.member_id}
+                className={r.present ? "clickable-row roster-row-present" : "clickable-row"}
+                onClick={() => toggle(r.member_id, !r.present)}
+              >
+                <td onClick={(e) => e.stopPropagation()}>
                   <input
                     type="checkbox"
                     className="roster-check"
@@ -372,7 +387,7 @@ function ServiceDetail({ serviceId, onBack }: { serviceId: string; onBack: () =>
                     aria-label={`Mark ${r.full_name} present`}
                   />
                 </td>
-                <td>{r.full_name}</td>
+                <td><strong>{r.full_name}</strong></td>
                 <td>
                   <span className={`badge badge-${r.membership_status.replace(" ", "-").toLowerCase()}`}>
                     {r.membership_status}

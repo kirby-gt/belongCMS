@@ -1,3 +1,4 @@
+import { TRIAL_DAYS } from "./trial.js";
 import { Resend } from "resend";
 
 // Transactional email via Resend. If RESEND_API_KEY is unset (local dev / tests),
@@ -41,12 +42,12 @@ export function passwordResetEmail(resetUrl: string) {
       <div style="font-family: -apple-system, Segoe UI, Roboto, sans-serif; color: #1f2937; line-height: 1.6;">
         <p>Someone requested a password reset for your Belong account.</p>
         <p>
-          <a href="${resetUrl}" style="display: inline-block; background: #4f46e5; color: #fff; text-decoration: none; padding: 10px 18px; border-radius: 6px; font-weight: 600;">
+          <a href="${esc(resetUrl)}" style="display: inline-block; background: #4f6b47; color: #fff; text-decoration: none; padding: 10px 18px; font-weight: 600;">
             Choose a new password
           </a>
         </p>
-        <p style="color: #6b7280; font-size: 14px;">This link expires in 1 hour. If the button doesn't work, paste this URL into your browser:<br>${resetUrl}</p>
-        <p style="color: #6b7280; font-size: 14px;">If you didn't request this, you can safely ignore this email — your password won't change.</p>
+        <p style="color: #6b6659; font-size: 14px;">This link expires in 1 hour. If the button doesn't work, paste this URL into your browser:<br>${esc(resetUrl)}</p>
+        <p style="color: #6b6659; font-size: 14px;">If you didn't request this, you can safely ignore this email — your password won't change.</p>
       </div>
     `,
   };
@@ -100,11 +101,11 @@ export function paymentSubmittedAlertEmail(opts: {
           Submitted by: ${esc(opts.submittedByEmail)}
         </p>
         <p>
-          <a href="${opts.adminUrl}" style="display: inline-block; background: #4f46e5; color: #fff; text-decoration: none; padding: 10px 18px; border-radius: 6px; font-weight: 600;">
+          <a href="${esc(opts.adminUrl)}" style="display: inline-block; background: #4f6b47; color: #fff; text-decoration: none; padding: 10px 18px; font-weight: 600;">
             Verify &amp; activate in the admin console
           </a>
         </p>
-        <p style="color: #6b7280; font-size: 14px;">The organization stays in "pending review" — without paid access — until this is done.</p>
+        <p style="color: #6b6659; font-size: 14px;">The organization stays in "pending review" — without paid access — until this is done.</p>
       </div>
     `,
   };
@@ -116,7 +117,7 @@ export function welcomeEmail(opts: { name: string; organization: string; trialEn
     subject: "Welcome to Belong",
     text:
       `Hi ${opts.name},\n\n` +
-      `${opts.organization} is set up on Belong and your 14-day free trial runs until ${trialEnds}.\n\n` +
+      `${opts.organization} is set up on Belong and your ${TRIAL_DAYS}-day free trial runs until ${trialEnds}.\n\n` +
       `Sign in: ${opts.loginUrl}\n\n` +
       `From the dashboard you can add members, group them into households and ministries, ` +
       `record attendance, and print a visitor check-in QR code. When you're ready to subscribe, ` +
@@ -124,13 +125,43 @@ export function welcomeEmail(opts: { name: string; organization: string; trialEn
     html: `
       <div style="font-family: -apple-system, Segoe UI, Roboto, sans-serif; color: #1f2937; line-height: 1.6;">
         <p>Hi ${esc(opts.name)},</p>
-        <p><strong>${esc(opts.organization)}</strong> is set up on Belong, and your 14-day free trial runs until <strong>${trialEnds}</strong>.</p>
+        <p><strong>${esc(opts.organization)}</strong> is set up on Belong, and your ${TRIAL_DAYS}-day free trial runs until <strong>${trialEnds}</strong>.</p>
         <p>
-          <a href="${opts.loginUrl}" style="display: inline-block; background: #4f46e5; color: #fff; text-decoration: none; padding: 10px 18px; border-radius: 6px; font-weight: 600;">
+          <a href="${esc(opts.loginUrl)}" style="display: inline-block; background: #4f6b47; color: #fff; text-decoration: none; padding: 10px 18px; font-weight: 600;">
             Sign in to Belong
           </a>
         </p>
-        <p style="color: #6b7280; font-size: 14px;">From the dashboard you can add members, group them into households and ministries, record attendance, and print a visitor check-in QR code. When you're ready to subscribe, the Billing page has the payment details.</p>
+        <p style="color: #6b6659; font-size: 14px;">From the dashboard you can add members, group them into households and ministries, record attendance, and print a visitor check-in QR code. When you're ready to subscribe, the Billing page has the payment details.</p>
+      </div>
+    `,
+  };
+}
+
+export function teamInviteEmail(opts: {
+  name: string;
+  organizationName: string;
+  role: string;
+  invitedBy: string;
+  inviteUrl: string;
+}) {
+  return {
+    subject: `You're invited to join ${opts.organizationName} on Belong`,
+    text:
+      `Hi ${opts.name},\n\n` +
+      `${opts.invitedBy} invited you to join ${opts.organizationName} on Belong as a ${opts.role}.\n\n` +
+      `Accept the invite and set your password (this link expires in 7 days):\n${opts.inviteUrl}\n\n` +
+      `If you weren't expecting this invitation, you can safely ignore this email.`,
+    html: `
+      <div style="font-family: -apple-system, Segoe UI, Roboto, sans-serif; color: #2a2822; line-height: 1.6;">
+        <p>Hi ${esc(opts.name)},</p>
+        <p><strong>${esc(opts.invitedBy)}</strong> invited you to join <strong>${esc(opts.organizationName)}</strong> on Belong as a <strong>${esc(opts.role)}</strong>.</p>
+        <p>
+          <a href="${esc(opts.inviteUrl)}" style="display: inline-block; background: #4f6b47; color: #fff; text-decoration: none; padding: 10px 18px; font-weight: 600;">
+            Set your password &amp; join
+          </a>
+        </p>
+        <p style="color: #6b6659; font-size: 14px;">This link expires in 7 days. If the button doesn't work, paste this URL into your browser:<br>${esc(opts.inviteUrl)}</p>
+        <p style="color: #6b6659; font-size: 14px;">If you weren't expecting this invitation, you can safely ignore this email.</p>
       </div>
     `,
   };

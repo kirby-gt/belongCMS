@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
-import { serveStatic } from "@hono/node-server/serve-static";
 import { cors } from "hono/cors";
+import { readFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import { authRoutes } from "./routes/auth.js";
 import { publicRoutes } from "./routes/public.js";
 import { memberRoutes } from "./routes/members.js";
@@ -13,7 +14,10 @@ import { dashboardRoutes } from "./routes/dashboard.js";
 import { reportRoutes } from "./routes/reports.js";
 import { visitorCheckinRoutes } from "./routes/visitor-checkins.js";
 import { adminRoutes } from "./routes/admin.js";
-import { requireAuth, requireActiveOrg, requireSuperAdmin } from "./auth.js";
+import { teamRoutes } from "./routes/team.js";
+import { givingRoutes } from "./routes/giving.js";
+import { ledgerRoutes } from "./routes/ledger.js";
+import { requireAuth, requireActiveOrg, requireSuperAdmin, type AuthUser } from "./auth.js";
 
 const app = new Hono();
 
@@ -28,12 +32,47 @@ if (corsOrigins.length) {
   app.use("*", cors({ origin: corsOrigins }));
 }
 
-// Stop browsers from sniffing an upload into something executable (HTML/SVG).
-app.use("/uploads/*", async (c, next) => {
-  await next();
-  c.res.headers.set("X-Content-Type-Options", "nosniff");
+// Authenticated, tenant-isolated member photo serving.
+// Only logged-in users belonging to the same organization can read a photo.
+const UPLOADS_ROOT = resolve("uploads");
+const MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+};
+
+app.get("/uploads/:orgId/:fileName", requireAuth, async (c) => {
+  const user = c.get("user") as AuthUser;
+  const orgId = c.req.param("orgId") ?? "";
+  const rawFileName = c.req.param("fileName") ?? "";
+  const fileName = basename(rawFileName);
+
+  if (orgId !== user.organization_id) {
+    return c.json({ error: "Forbidden" }, 403);
+  }
+
+  const filePath = resolve(join(UPLOADS_ROOT, orgId, fileName));
+  if (!filePath.startsWith(resolve(join(UPLOADS_ROOT, orgId)))) {
+    return c.json({ error: "Forbidden" }, 403);
+  }
+
+  const ext = fileName.slice(fileName.lastIndexOf(".")).toLowerCase();
+  const contentType = MIME_BY_EXT[ext] ?? "application/octet-stream";
+
+  try {
+    const bytes = await readFile(filePath);
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        "Content-Type": contentType,
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, max-age=3600",
+      },
+    });
+  } catch {
+    return c.json({ error: "Not found" }, 404);
+  }
 });
-app.use("/uploads/*", serveStatic({ root: "./" }));
 
 app.get("/health", (c) => c.json({ ok: true }));
 
@@ -45,6 +84,10 @@ app.route("/public", publicRoutes);
 // or pending-review org can still view/manage its own billing status)
 app.use("/organizations/*", requireAuth);
 app.route("/organizations", organizationRoutes);
+
+// Team management (admin-only, enforced in teamRoutes).
+app.use("/team/*", requireAuth);
+app.route("/team", teamRoutes);
 
 // Platform-operator tier: cross-tenant, no active-subscription requirement.
 app.use("/admin/*", requireAuth, requireSuperAdmin);
@@ -58,6 +101,8 @@ app.use("/attendance/*", requireAuth, requireActiveOrg);
 app.use("/dashboard/*", requireAuth, requireActiveOrg);
 app.use("/reports/*", requireAuth, requireActiveOrg);
 app.use("/visitor-checkins/*", requireAuth, requireActiveOrg);
+app.use("/giving/*", requireAuth, requireActiveOrg);
+app.use("/ledger/*", requireAuth, requireActiveOrg);
 
 app.route("/members", memberRoutes);
 app.route("/households", householdRoutes);
@@ -66,6 +111,8 @@ app.route("/attendance", attendanceRoutes);
 app.route("/dashboard", dashboardRoutes);
 app.route("/reports", reportRoutes);
 app.route("/visitor-checkins", visitorCheckinRoutes);
+app.route("/giving", givingRoutes);
+app.route("/ledger", ledgerRoutes);
 
 const port = Number(process.env.PORT) || 3001;
 console.log(`API listening on port ${port}`);
