@@ -8,7 +8,7 @@ Belong — church membership management as multi-tenant SaaS. Records member bio
 
 **Stack**: Hono (Node.js) API + PostgreSQL, React + Vite frontend, deployed via Docker Compose. The web container's Nginx serves the built SPA **and reverse-proxies `/api` to the API container**, so the whole app is one origin. No test suite exists in this repo.
 
-**Versioning**: SemVer. The release version lives in `web/package.json` and `api/package.json`, which must always match. The web build stamps it into the sidebar footer (via Vite `define` → `web/src/version.ts`), and the API returns it from `GET /health`. v1.0.0 = PRs #1–#7.
+**Versioning**: SemVer. The release version lives in `web/package.json` and `api/package.json`, which must always match. The web build stamps it into the sidebar footer (via Vite `define` → `web/src/version.ts`), and the API returns it from `GET /health`. v1.0.0 = PRs #1–#7; v1.1.0 = PRs #8–#9 (versioning; team roles, data protection, giving, growth report, church ledger).
 
 ## Deployment workflow (required)
 
