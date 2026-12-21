@@ -3,6 +3,7 @@ import { Navigate, Outlet, NavLink, Link, useLocation } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 import { renewalState } from "./subscription";
 import ThemeToggle from "./components/ThemeToggle";
+import { APP_VERSION } from "./version";
 
 function initials(name: string) {
   return name
@@ -199,7 +200,7 @@ export default function ProtectedRoute() {
             <a href="https://cyberworksgy.com" target="_blank" rel="noopener noreferrer">
               CyberWorks
             </a>{" "}
-            · 2026
+            · 2026 · v{APP_VERSION}
           </p>
         </div>
       </aside>
