@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api";
+import ContactLinks from "../components/ContactLinks";
 import ReportView from "../components/ReportView";
 import { downloadCsv } from "../reportCsv";
 
@@ -128,19 +130,24 @@ export default function ReportAbsentees() {
                 <th>Ministries</th>
                 <th>Last seen</th>
                 <th>Weeks</th>
-                <th>Phone</th>
+                <th>Contact</th>
                 <th>Email</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <td>{r.full_name}</td>
+                  <td><Link to={`/members/${r.id}`}>{r.full_name}</Link></td>
                   <td>{r.membership_status}</td>
                   <td>{r.ministries.join(", ") || "—"}</td>
                   <td>{r.last_seen}</td>
                   <td>{r.weeks_since}</td>
-                  <td>{r.phone || "—"}</td>
+                  <td>
+                    <div className="contact-cell">
+                      <span>{r.phone || "—"}</span>
+                      <ContactLinks phone={r.phone} email={r.email} name={r.full_name.split(" ")[0]} compact />
+                    </div>
+                  </td>
                   <td>{r.email || "—"}</td>
                 </tr>
               ))}

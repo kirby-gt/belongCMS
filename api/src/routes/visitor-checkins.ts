@@ -60,6 +60,12 @@ visitorCheckinRoutes.post("/:id/convert", async (c) => {
     );
 
     await client.query(
+      `insert into member_status_history (organization_id, member_id, old_status, new_status)
+       values ($1, $2, null, 'Visitor')`,
+      [orgId, member.rows[0].id]
+    );
+
+    await client.query(
       "update visitor_checkins set status = 'converted', converted_member_id = $1 where id = $2",
       [member.rows[0].id, id]
     );

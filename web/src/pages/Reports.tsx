@@ -26,6 +26,11 @@ const REPORTS = [
     title: "Ministry roster",
     description: "Members in each ministry with their contact details — one ministry or all of them.",
   },
+  {
+    to: "/reports/growth",
+    title: "Growth & conversion pipeline",
+    description: "New enrolments and how people move from Visitor to New convert to Member over time.",
+  },
 ];
 
 export default function Reports() {

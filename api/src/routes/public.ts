@@ -1,60 +1,34 @@
 import { Hono } from "hono";
-import type { Context } from "hono";
 import { z } from "zod";
 import { query } from "../db.js";
+import { orgHasAccess } from "../auth.js";
+import { clientIp, createRateLimiter } from "../rateLimit.js";
 
 // Unauthenticated visitor self-check-in. Reached by scanning an organization's
 // QR code, which encodes /welcome/:token on the web app; the web app then calls
 // these endpoints with that token. No JWT is involved.
 export const publicRoutes = new Hono();
 
-// --- Naive per-process, per-IP rate limit -------------------------------------
-// Enough to blunt casual abuse of the public endpoint. A multi-instance
-// deployment would need a shared store (Redis) for this to be exact.
-const MAX_PER_WINDOW = 6;
-const WINDOW_MS = 60_000;
-const hits = new Map<string, { count: number; resetAt: number }>();
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const rec = hits.get(ip);
-  if (!rec || now > rec.resetAt) {
-    hits.set(ip, { count: 1, resetAt: now + WINDOW_MS });
-    return false;
-  }
-  rec.count += 1;
-  return rec.count > MAX_PER_WINDOW;
-}
-
-setInterval(() => {
-  const now = Date.now();
-  for (const [ip, rec] of hits) if (now > rec.resetAt) hits.delete(ip);
-}, WINDOW_MS).unref();
-
-function clientIp(c: Context): string {
-  const fwd = c.req.header("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0]!.trim();
-  return c.req.header("x-real-ip") || "unknown";
-}
+const rateLimited = createRateLimiter({ max: 6, windowMs: 60_000 });
 
 // Resolve a token to an organization, but only if intake is enabled AND the org's
-// subscription is live (don't collect data for churches that aren't customers).
+// subscription is live (reusing orgHasAccess so trial/pending_review/grace match the app).
 async function orgForToken(token: string) {
   const rows = await query<{
     id: string;
     name: string;
     plan_status: string;
     trial_ends_at: string;
+    current_period_end: string | null;
     public_intake_enabled: boolean;
   }>(
-    `select id, name, plan_status, trial_ends_at, public_intake_enabled
+    `select id, name, plan_status, trial_ends_at, current_period_end, public_intake_enabled
      from organizations where public_intake_token = $1`,
     [token]
   );
   const org = rows[0];
   if (!org || !org.public_intake_enabled) return null;
-  const trialActive = org.plan_status === "trialing" && new Date(org.trial_ends_at) > new Date();
-  if (org.plan_status !== "active" && !trialActive) return null;
+  if (!orgHasAccess(org)) return null;
   return org;
 }
 

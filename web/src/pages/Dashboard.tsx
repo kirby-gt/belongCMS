@@ -1,13 +1,14 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import { parseDateOnly } from "../format";
 import StatCard from "../components/charts/StatCard";
 import ChartCard from "../components/charts/ChartCard";
 import BarChart from "../components/charts/BarChart";
 import LineChart from "../components/charts/LineChart";
 
 interface DashboardSummary {
-  totals: { members: number; households: number; ministries: number };
+  totals: { members: number; households: number; ministries: number; pending_visitors?: number };
   members_by_status: { status: string; count: number }[];
   members_by_ministry: { name: string; count: number }[];
   membership_growth: { month: string; count: number }[];
@@ -42,23 +43,51 @@ function formatMonth(month: string) {
 }
 
 function formatServiceDate(date: string) {
-  const [year, month, day] = date.split("-").map(Number);
-  return new Date(year, month - 1, day).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return parseDateOnly(date).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
 function formatBirthday(b: { next_birthday: string; days_until: number }) {
   if (b.days_until === 0) return "Today";
   if (b.days_until === 1) return "Tomorrow";
-  const [year, month, day] = b.next_birthday.split("-").map(Number);
-  return new Date(year, month - 1, day).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+  return parseDateOnly(b.next_birthday).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
 }
 
 export default function Dashboard() {
   const [data, setData] = useState<DashboardSummary | null>(null);
+  const [error, setError] = useState("");
+  const [checklistDismissed, setChecklistDismissed] = useState(
+    () => localStorage.getItem("belong_onboarding_dismissed") === "1"
+  );
+
+  const load = useCallback(() => {
+    setError("");
+    api
+      .getDashboardSummary()
+      .then(setData)
+      .catch((err) => setError(err?.message || "Failed to load dashboard"));
+  }, []);
 
   useEffect(() => {
-    api.getDashboardSummary().then(setData);
-  }, []);
+    load();
+  }, [load]);
+
+  if (error) {
+    return (
+      <div className="page">
+        <div className="page-header">
+          <h1>Dashboard</h1>
+        </div>
+        <p className="error">{error}</p>
+        <button type="button" className="btn-primary" onClick={load}>
+          Try again
+        </button>
+      </div>
+    );
+  }
 
   if (!data) {
     return <div className="page">Loading…</div>;
@@ -70,11 +99,70 @@ export default function Dashboard() {
     1
   ).toLocaleDateString(undefined, { month: "long" });
 
+  const hasMembers = data.totals.members > 0;
+  const hasAttendance = data.attendance_trend.length > 0;
+  const showChecklist = !checklistDismissed && (!hasMembers || !hasAttendance);
+  const pendingVisitors = data.totals.pending_visitors ?? 0;
+
+  function dismissChecklist() {
+    localStorage.setItem("belong_onboarding_dismissed", "1");
+    setChecklistDismissed(true);
+  }
+
   return (
     <div className="page">
       <div className="page-header">
         <h1>Dashboard</h1>
+        <Link to="/members/new" className="btn-primary">
+          Add member
+        </Link>
       </div>
+
+      {showChecklist && (
+        <div className="onboarding-card">
+          <div className="onboarding-head">
+            <div>
+              <h2>Get your church set up</h2>
+              <p className="subtitle" style={{ margin: "4px 0 0" }}>
+                Three quick steps to get the most out of Belong.
+              </p>
+            </div>
+            <button type="button" className="link-btn" onClick={dismissChecklist}>
+              Dismiss
+            </button>
+          </div>
+          <ol className="onboarding-steps">
+            <li className={hasMembers ? "done" : ""}>
+              <span className="step-check">{hasMembers ? "✓" : "1"}</span>
+              <div>
+                <strong>Add or import your members</strong>
+                <p>
+                  <Link to="/members/import">Upload a CSV spreadsheet</Link> or{" "}
+                  <Link to="/members/new">add your first member</Link>.
+                </p>
+              </div>
+            </li>
+            <li>
+              <span className="step-check">2</span>
+              <div>
+                <strong>Print your visitor check-in QR code</strong>
+                <p>
+                  Place it at the welcome desk so guests check themselves in on <Link to="/visitors">Visitors</Link>.
+                </p>
+              </div>
+            </li>
+            <li className={hasAttendance ? "done" : ""}>
+              <span className="step-check">{hasAttendance ? "✓" : "3"}</span>
+              <div>
+                <strong>Record your first service</strong>
+                <p>
+                  Take attendance on <Link to="/attendance">Attendance</Link> to unlock absentee &amp; growth reports.
+                </p>
+              </div>
+            </li>
+          </ol>
+        </div>
+      )}
 
       <div className="stat-grid">
         <StatCard label="Total members" value={data.totals.members} to="/members" />
@@ -86,9 +174,9 @@ export default function Dashboard() {
           to="/attendance"
         />
         <StatCard
-          label={`Visitors (${thisMonth})`}
-          value={data.attendance_this_month.total_visitors}
-          to="/attendance"
+          label={pendingVisitors > 0 ? "Pending visitor check-ins" : `Visitors (${thisMonth})`}
+          value={pendingVisitors > 0 ? pendingVisitors : data.attendance_this_month.total_visitors}
+          to="/visitors"
         />
         <StatCard
           label="Birthdays this week"

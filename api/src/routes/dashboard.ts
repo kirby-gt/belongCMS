@@ -18,11 +18,12 @@ dashboardRoutes.get("/summary", async (c) => {
   const orgId = (c.get("user") as AuthUser).organization_id;
 
   const [totalsRows, statusRows, ministryRows, growthRows, attendanceRows, monthAttendanceRows, birthdayRows] = await Promise.all([
-    query<{ members: string; households: string; ministries: string }>(
+    query<{ members: string; households: string; ministries: string; pending_visitors: string }>(
       `select
         (select count(*) from members where organization_id = $1) as members,
         (select count(*) from households where organization_id = $1) as households,
-        (select count(*) from ministries where organization_id = $1) as ministries`,
+        (select count(*) from ministries where organization_id = $1) as ministries,
+        (select count(*) from visitor_checkins where organization_id = $1 and status = 'new') as pending_visitors`,
       [orgId]
     ),
     query<{ membership_status: string; count: string }>(
@@ -120,6 +121,7 @@ dashboardRoutes.get("/summary", async (c) => {
     members: parseInt(totalsRows[0].members),
     households: parseInt(totalsRows[0].households),
     ministries: parseInt(totalsRows[0].ministries),
+    pending_visitors: parseInt(totalsRows[0].pending_visitors),
   };
 
   const statusCounts = new Map(statusRows.map((r) => [r.membership_status, parseInt(r.count)]));

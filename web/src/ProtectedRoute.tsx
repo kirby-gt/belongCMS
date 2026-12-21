@@ -95,6 +95,39 @@ const icons = {
     </>
   ),
   admin: svg(<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />),
+  households: svg(
+    <>
+      <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <polyline points="9 22 9 12 15 12 15 22" />
+    </>
+  ),
+  ministries: svg(
+    <>
+      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+    </>
+  ),
+  giving: svg(
+    <>
+      <line x1="12" y1="1" x2="12" y2="23" />
+      <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+    </>
+  ),
+  ledger: svg(
+    <>
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <polyline points="14 2 14 8 20 8" />
+      <line x1="8" y1="13" x2="16" y2="13" />
+      <line x1="8" y1="17" x2="16" y2="17" />
+    </>
+  ),
+  team: svg(
+    <>
+      <path d="M12 2a4 4 0 0 1 4 4v1a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4z" />
+      <path d="M5 20v-1a7 7 0 0 1 14 0v1" />
+    </>
+  ),
   church: svg(
     <>
       <path d="M12 2v6" />
@@ -117,9 +150,16 @@ type NavItem = { to: string; label: string; icon: ReactNode; end?: boolean };
 const PRIMARY: NavItem[] = [
   { to: "/dashboard", label: "Dashboard", icon: icons.dashboard },
   { to: "/members", label: "Members", icon: icons.members, end: true },
+  { to: "/households", label: "Households", icon: icons.households },
+  { to: "/ministries", label: "Ministries", icon: icons.ministries },
   { to: "/visitors", label: "Visitors", icon: icons.visitors },
   { to: "/attendance", label: "Attendance", icon: icons.attendance },
   { to: "/reports", label: "Reports", icon: icons.reports },
+];
+
+const FINANCE: NavItem[] = [
+  { to: "/giving", label: "Giving", icon: icons.giving },
+  { to: "/ledger", label: "Church Ledger", icon: icons.ledger },
 ];
 
 const SECONDARY: NavItem[] = [
@@ -150,9 +190,14 @@ export default function ProtectedRoute() {
   const renewal = renewalState(organization);
   const fmtDue = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-  const secondary = user.is_superadmin
-    ? [...SECONDARY, { to: "/admin", label: "Admin", icon: icons.admin }]
-    : SECONDARY;
+  const canSeeFinance = user.role === "admin" || user.role === "treasurer";
+  const isAdmin = user.role === "admin";
+
+  const secondary = [
+    ...(isAdmin ? [{ to: "/team", label: "Team", icon: icons.team }] : []),
+    ...SECONDARY,
+    ...(user.is_superadmin ? [{ to: "/admin", label: "Admin", icon: icons.admin }] : []),
+  ];
 
   const renderLink = (item: NavItem) => (
     <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => (isActive ? "active" : "")}>
@@ -181,6 +226,7 @@ export default function ProtectedRoute() {
 
         <nav className="sidebar-nav">
           <div className="sidebar-group">{PRIMARY.map(renderLink)}</div>
+          {canSeeFinance && <div className="sidebar-group">{FINANCE.map(renderLink)}</div>}
           <div className="sidebar-group">{secondary.map(renderLink)}</div>
         </nav>
 

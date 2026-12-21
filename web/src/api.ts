@@ -4,6 +4,13 @@ function getToken() {
   return localStorage.getItem("token");
 }
 
+function handleUnauthorized(path: string) {
+  if (path === "/auth/login" || path === "/auth/signup" || path === "/auth/accept-invite") return;
+  localStorage.removeItem("token");
+  localStorage.removeItem("user");
+  window.dispatchEvent(new CustomEvent("belong:unauthorized"));
+}
+
 async function request(path: string, options: RequestInit = {}) {
   const token = getToken();
   const res = await fetch(`${API_URL}${path}`, {
@@ -14,12 +21,25 @@ async function request(path: string, options: RequestInit = {}) {
       ...options.headers,
     },
   });
+  if (res.status === 401) {
+    handleUnauthorized(path);
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(body.error || "Request failed");
   }
   if (res.status === 204) return null;
   return res.json();
+}
+
+export async function fetchProtectedImageUrl(photoPath: string): Promise<string> {
+  const token = getToken();
+  const res = await fetch(`${API_URL}${photoPath}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error("Failed to load image");
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
 }
 
 export const api = {
@@ -31,13 +51,27 @@ export const api = {
     request("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) }),
   resetPassword: (token: string, password: string) =>
     request("/auth/reset-password", { method: "POST", body: JSON.stringify({ token, password }) }),
+  previewInvite: (token: string) => request(`/auth/invites/${encodeURIComponent(token)}`),
+  acceptInvite: (token: string, password: string) =>
+    request("/auth/accept-invite", { method: "POST", body: JSON.stringify({ token, password }) }),
 
   getOrganization: () => request("/organizations/me"),
+  updateOrgSettings: (data: { name?: string; currency?: string; fiscal_year_start_month?: number }) =>
+    request("/organizations/settings", { method: "PATCH", body: JSON.stringify(data) }),
   submitPayment: (payment_reference: string) =>
     request("/organizations/subscribe", { method: "POST", body: JSON.stringify({ payment_reference }) }),
   rotateIntakeToken: () => request("/organizations/intake/rotate", { method: "POST" }),
   setIntakeEnabled: (enabled: boolean) =>
     request("/organizations/intake/toggle", { method: "POST", body: JSON.stringify({ enabled }) }),
+
+  // Team management (admin only)
+  getTeam: () => request("/team"),
+  createTeamInvite: (data: { name: string; email: string; role: "staff" | "leader" | "treasurer" }) =>
+    request("/team/invites", { method: "POST", body: JSON.stringify(data) }),
+  revokeTeamInvite: (id: string) => request(`/team/invites/${id}`, { method: "DELETE" }),
+  updateTeamUserRole: (id: string, role: "staff" | "leader" | "treasurer") =>
+    request(`/team/users/${id}`, { method: "PATCH", body: JSON.stringify({ role }) }),
+  removeTeamUser: (id: string) => request(`/team/users/${id}`, { method: "DELETE" }),
 
   // Public visitor check-in (no auth required).
   getCheckinInfo: (token: string) => request(`/public/checkin/${token}`),
@@ -67,12 +101,18 @@ export const api = {
     request(`/admin/organizations/${id}/extend-trial`, { method: "POST", body: JSON.stringify({ days }) }),
   cancelOrg: (id: string) => request(`/admin/organizations/${id}/cancel`, { method: "POST" }),
 
+  // Members
   getMembers: (params: Record<string, string> = {}) =>
     request(`/members?${new URLSearchParams(params)}`),
   getMember: (id: string) => request(`/members/${id}`),
+  getMemberProfile: (id: string) => request(`/members/${id}/profile`),
   createMember: (data: any) => request("/members", { method: "POST", body: JSON.stringify(data) }),
   updateMember: (id: string, data: any) => request(`/members/${id}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteMember: (id: string) => request(`/members/${id}`, { method: "DELETE" }),
+  addMemberNote: (memberId: string, body: string) =>
+    request(`/members/${memberId}/notes`, { method: "POST", body: JSON.stringify({ body }) }),
+  deleteMemberNote: (memberId: string, noteId: string) =>
+    request(`/members/${memberId}/notes/${noteId}`, { method: "DELETE" }),
   uploadMemberPhoto: async (id: string, file: File) => {
     const formData = new FormData();
     formData.append("photo", file);
@@ -84,6 +124,7 @@ export const api = {
       },
       body: formData,
     });
+    if (res.status === 401) handleUnauthorized(`/members/${id}/photo`);
     if (!res.ok) {
       const body = await res.json().catch(() => ({ error: res.statusText }));
       throw new Error(body.error || "Request failed");
@@ -92,15 +133,25 @@ export const api = {
   },
   importMembers: (rows: any[]) => request("/members/import", { method: "POST", body: JSON.stringify({ rows }) }),
 
+  // Households
   getHouseholds: () => request("/households"),
   createHousehold: (data: any) => request("/households", { method: "POST", body: JSON.stringify(data) }),
+  updateHousehold: (id: string, data: { name: string; address?: string | null }) =>
+    request(`/households/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteHousehold: (id: string) => request(`/households/${id}`, { method: "DELETE" }),
   getHouseholdMembers: (id: string) => request(`/households/${id}/members`),
 
+  // Ministries
   getMinistries: () => request("/ministries"),
   createMinistry: (data: { name: string }) => request("/ministries", { method: "POST", body: JSON.stringify(data) }),
+  updateMinistry: (id: string, data: { name: string }) =>
+    request(`/ministries/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteMinistry: (id: string) => request(`/ministries/${id}`, { method: "DELETE" }),
+  getMinistryMembers: (id: string) => request(`/ministries/${id}/members`),
 
   getDashboardSummary: () => request("/dashboard/summary"),
 
+  // Attendance
   createOrGetService: (service_date: string, service_type = "Sunday", name?: string) =>
     request("/attendance/services", {
       method: "POST",
@@ -129,4 +180,37 @@ export const api = {
     request(`/reports/milestones?${new URLSearchParams({ month })}`),
   getMinistryRosterReport: (ministry_id?: string) =>
     request(`/reports/ministry-roster${ministry_id ? `?${new URLSearchParams({ ministry_id })}` : ""}`),
+  getGrowthReport: (start: string, end: string) =>
+    request(`/reports/growth?${new URLSearchParams({ start, end })}`),
+
+  // Giving (admin & treasurer)
+  getGivers: () => request("/giving/givers"),
+  getGivingCategories: () => request("/giving/categories"),
+  createGivingCategory: (data: { name: string; goal_amount?: number | null }) =>
+    request("/giving/categories", { method: "POST", body: JSON.stringify(data) }),
+  updateGivingCategory: (id: string, data: { name?: string; is_active?: boolean; goal_amount?: number | null }) =>
+    request(`/giving/categories/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteGivingCategory: (id: string) => request(`/giving/categories/${id}`, { method: "DELETE" }),
+  getContributions: (params: Record<string, string> = {}) =>
+    request(`/giving/contributions?${new URLSearchParams(params)}`),
+  createContribution: (data: any) =>
+    request("/giving/contributions", { method: "POST", body: JSON.stringify(data) }),
+  createContributionsBatch: (data: any) =>
+    request("/giving/contributions/batch", { method: "POST", body: JSON.stringify(data) }),
+  voidContribution: (id: string, reason: string) =>
+    request(`/giving/contributions/${id}/void`, { method: "POST", body: JSON.stringify({ reason }) }),
+  getGivingSummary: (params: { start?: string; end?: string } = {}) =>
+    request(`/giving/summary?${new URLSearchParams(params as Record<string, string>)}`),
+  getMemberGivingStatement: (memberId: string, year: number) =>
+    request(`/giving/members/${memberId}/statement?year=${year}`),
+
+  // Annual Church Ledger (admin & treasurer)
+  getLedger: (params: Record<string, string> = {}) =>
+    request(`/ledger?${new URLSearchParams(params)}`),
+  updateLedgerYear: (startYear: number, data: { opening_balance?: number; bank_balance?: number | null }) =>
+    request(`/ledger/years/${startYear}`, { method: "PUT", body: JSON.stringify(data) }),
+  createLedgerEntry: (data: any) =>
+    request("/ledger/entries", { method: "POST", body: JSON.stringify(data) }),
+  voidLedgerEntry: (id: string, reason: string) =>
+    request(`/ledger/entries/${id}/void`, { method: "POST", body: JSON.stringify({ reason }) }),
 };
