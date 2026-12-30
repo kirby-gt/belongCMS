@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
+import ManageSubscription from "../components/ManageSubscription";
 
-interface AdminOrg {
+export interface AdminOrg {
   id: string;
   name: string;
   slug: string;
@@ -49,11 +50,11 @@ export default function Admin() {
   const [orgs, setOrgs] = useState<AdminOrg[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [managing, setManaging] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   const load = useCallback(() => {
-    setLoading(true);
+    setError("");
     api
       .getAdminOrganizations(filter)
       .then((res) => {
@@ -67,48 +68,6 @@ export default function Admin() {
   useEffect(() => {
     load();
   }, [load]);
-
-  // Re-fetch after a mutation so both the rows and the filter counts stay right
-  // (and a row that no longer matches the active filter drops out).
-  async function run(id: string, fn: () => Promise<AdminOrg>) {
-    setBusyId(id);
-    setError("");
-    try {
-      await fn();
-      load();
-    } catch (err: any) {
-      setError(err.message || "Action failed");
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  function activate(o: AdminOrg) {
-    const raw = window.prompt(`Verify payment for ${o.name} — how many months does it cover?`, "1");
-    if (raw == null) return;
-    const months = Number(raw);
-    if (!Number.isInteger(months) || months < 1 || months > 24) {
-      setError("Enter a whole number of months between 1 and 24.");
-      return;
-    }
-    run(o.id, () => api.activateOrg(o.id, months));
-  }
-
-  function extend(o: AdminOrg) {
-    const raw = window.prompt(`Extend ${o.name}'s trial by how many days?`, "14");
-    if (raw == null) return;
-    const days = Number(raw);
-    if (!Number.isInteger(days) || days < 1 || days > 90) {
-      setError("Enter a whole number of days between 1 and 90.");
-      return;
-    }
-    run(o.id, () => api.extendOrgTrial(o.id, days));
-  }
-
-  function cancel(o: AdminOrg) {
-    if (!window.confirm(`Cancel ${o.name}? They'll lose access at the next page load.`)) return;
-    run(o.id, () => api.cancelOrg(o.id));
-  }
 
   return (
     <div className="page">
@@ -199,20 +158,12 @@ export default function Admin() {
                       <div className="row-actions">
                         <button
                           type="button"
-                          className="primary"
-                          disabled={busyId === o.id}
-                          onClick={() => activate(o)}
+                          className={o.plan_status === "pending_review" ? "primary" : ""}
+                          aria-label={`Manage ${o.name}`}
+                          onClick={() => setManaging(o.id)}
                         >
-                          Verify payment
+                          {o.plan_status === "pending_review" ? "Review payment" : "Manage"}
                         </button>
-                        <button type="button" disabled={busyId === o.id} onClick={() => extend(o)}>
-                          Extend trial
-                        </button>
-                        {o.plan_status !== "canceled" && (
-                          <button type="button" disabled={busyId === o.id} onClick={() => cancel(o)}>
-                            Cancel
-                          </button>
-                        )}
                       </div>
                     </td>
                   </tr>
@@ -221,6 +172,10 @@ export default function Admin() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {managing && (
+        <ManageSubscription orgId={managing} onChanged={load} onClose={() => setManaging(null)} />
       )}
     </div>
   );

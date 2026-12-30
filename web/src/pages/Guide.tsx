@@ -168,7 +168,8 @@ export default function Guide() {
             <summary>Admin console</summary>
             <p>
               As a platform operator you can see every church from the <Link to="/admin">Admin</Link> page
-              and verify payments, extend trials or cancel accounts across all of them.
+              and choose Manage to verify a payment, extend a trial or cancel an account. Tick the months a
+              payment covers to activate them; each action is kept in that church's history.
             </p>
           </details>
         )}

@@ -30,6 +30,13 @@ Decisions settled by #9: D1, D2, D3, D4, D6, D7 (see Open decisions).
 
 ## Next slices
 
+### Admin console: subscriptions (built, awaiting PR)
+
+- Manage dialog on `/admin`: tick the months a payment covers, extend a trial,
+  cancel, with amount, reference and note.
+- Billing history per church (`subscription_events`). **Schema change**: re-apply
+  `db/schema.sql` before rebuilding on the VPS.
+
 ### Follow-ups from #9
 
 - **Giving card on the Dashboard**, shown only to admin and treasurer. Planned
