@@ -140,6 +140,10 @@ create index if not exists idx_users_org on users(organization_id);
 -- the /admin API tier. Granted deliberately with api/src/promote-superadmin.ts.
 alter table users add column if not exists is_superadmin boolean not null default false;
 
+-- Copied into each login token and compared on every request (requireAuth in
+-- api/src/auth.ts). Adding one ends all of a user's existing sessions.
+alter table users add column if not exists session_version integer not null default 0;
+
 create table if not exists password_resets (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references users(id) on delete cascade,

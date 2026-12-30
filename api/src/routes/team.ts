@@ -130,8 +130,12 @@ teamRoutes.patch("/users/:id", async (c) => {
     return c.json({ error: "The church admin role cannot be changed." }, 400);
   }
 
+  // A real change signs the user out, so the web app reloads with the right menus.
   const rows = await query(
-    "update users set role = $3 where id = $1 and organization_id = $2 returning id, name, email, role, created_at",
+    `update users
+     set role = $3, session_version = session_version + (role is distinct from $3)::int
+     where id = $1 and organization_id = $2
+     returning id, name, email, role, created_at`,
     [id, caller.organization_id, parsed.data.role]
   );
   return c.json(rows[0]);

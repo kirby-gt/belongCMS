@@ -32,9 +32,14 @@ organizationRoutes.post("/subscribe", async (c) => {
   const user = c.get("user") as AuthUser;
   const body = subscribeSchema.parse(await c.req.json());
 
+  // pending_review grants access while a trial or paid period is still running.
+  // Canceling revoked that access, so a canceled org gives up what was left of
+  // both here; otherwise any made-up reference would restore it unverified.
   const rows = await query(
     `update organizations
-     set plan_status = 'pending_review', payment_reference = $2, payment_submitted_at = now()
+     set plan_status = 'pending_review', payment_reference = $2, payment_submitted_at = now(),
+         trial_ends_at = case when plan_status = 'canceled' then least(trial_ends_at, now()) else trial_ends_at end,
+         current_period_end = case when plan_status = 'canceled' then null else current_period_end end
      where id = $1
      returning id, name, slug, plan_status, trial_ends_at, payment_reference, payment_submitted_at, subscribed_at`,
     [user.organization_id, body.payment_reference]

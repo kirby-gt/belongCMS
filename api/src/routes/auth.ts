@@ -59,8 +59,9 @@ authRoutes.post("/login", async (c) => {
     name: string;
     organization_id: string;
     is_superadmin: boolean;
+    session_version: number;
   }>(
-    "select id, email, password_hash, role, name, organization_id, is_superadmin from users where lower(email) = $1",
+    "select id, email, password_hash, role, name, organization_id, is_superadmin, session_version from users where lower(email) = $1",
     [email]
   );
   const user = rows[0];
@@ -75,7 +76,7 @@ authRoutes.post("/login", async (c) => {
     role: user.role,
     organization_id: user.organization_id,
     is_superadmin: user.is_superadmin,
-  });
+  }, user.session_version);
   return c.json({
     token,
     user: {
@@ -195,7 +196,7 @@ authRoutes.post("/signup", async (c) => {
     role: result.role,
     organization_id: result.organization_id,
     is_superadmin: result.is_superadmin,
-  });
+  }, 0);
   return c.json({ token, user: result }, 201);
 });
 
@@ -262,7 +263,11 @@ authRoutes.post("/reset-password", async (c) => {
   const passwordHash = await bcrypt.hash(password, 10);
 
   await withTransaction(async (client) => {
-    await client.query("update users set password_hash = $1 where id = $2", [passwordHash, reset.user_id]);
+    // Also signs the user out everywhere, in case the old password was stolen.
+    await client.query(
+      "update users set password_hash = $1, session_version = session_version + 1 where id = $2",
+      [passwordHash, reset.user_id]
+    );
     await client.query("update password_resets set used = true where id = $1", [reset.id]);
   });
 
@@ -358,7 +363,7 @@ authRoutes.post("/accept-invite", async (c) => {
     role: result.user.role,
     organization_id: result.user.organization_id,
     is_superadmin: result.user.is_superadmin,
-  });
+  }, 0);
 
   return c.json({ token: jwtToken, user: result.user }, 201);
 });
