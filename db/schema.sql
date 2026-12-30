@@ -122,6 +122,12 @@ alter table services add column if not exists visitor_count integer;
 
 create index if not exists idx_services_org_date on services(organization_id, service_date);
 
+-- POST /attendance/services relies on this to find-or-create in one statement.
+-- It fails if a church already has two services of one type on one date: merge
+-- those by hand, since only the church knows if they were really one service.
+create unique index if not exists idx_services_org_date_type
+  on services(organization_id, service_date, service_type);
+
 create table if not exists attendance (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references organizations(id) on delete cascade,

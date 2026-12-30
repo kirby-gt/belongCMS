@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Papa from "papaparse";
 import { api } from "../api";
 
@@ -78,12 +78,54 @@ function normalizeRow(row: Record<string, any>): Record<string, any> {
   return out;
 }
 
+type DateOrder = "dmy" | "mdy";
+
+const DATE_COLUMNS = ["date_of_birth", "date_joined", "baptism_date"];
+
+// A date like 04/12/1985 doesn't say which part is the day. Find one to ask about,
+// and see if another date in the file (25/12/1985) already gives the answer.
+function inspectDates(rows: Record<string, any>[]) {
+  let example: { text: string; first: number; second: number } | null = null;
+  let dayFirst = false;
+  let monthFirst = false;
+  for (const row of rows) {
+    for (const column of DATE_COLUMNS) {
+      const text = String(row[column] ?? "").trim();
+      const match = text.match(/^(\d{1,2})[-/. ](\d{1,2})[-/. ]\d{2}/);
+      if (!match) continue;
+      const [first, second] = [Number(match[1]), Number(match[2])];
+      if (first > 12) dayFirst = true;
+      else if (second > 12) monthFirst = true;
+      else if (first !== second) example ??= { text, first, second };
+    }
+  }
+  const order: DateOrder | "" = dayFirst === monthFirst ? "" : dayFirst ? "dmy" : "mdy";
+  return { example, order };
+}
+
+function dayAndMonth(day: number, month: number) {
+  return new Date(2000, month - 1, day).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+}
+
 export default function ImportMembers() {
   const [rows, setRows] = useState<any[]>([]);
+  const [chosenOrder, setChosenOrder] = useState<DateOrder | "">("");
   const [fileName, setFileName] = useState("");
   const [error, setError] = useState("");
   const [importing, setImporting] = useState(false);
-  const [results, setResults] = useState<{ created: number; error_count: number; results: any[] } | null>(null);
+  const [results, setResults] = useState<{
+    created: number;
+    skipped: number;
+    error_count: number;
+    results: { row: number; name?: string; status: "created" | "skipped" | "error"; message?: string }[];
+  } | null>(null);
+
+  const dates = useMemo(() => inspectDates(rows), [rows]);
+  const dateOrder = chosenOrder || dates.order;
+  // Failed rows first: they are the ones that need fixing.
+  const notImported = results
+    ? ["error", "skipped"].flatMap((status) => results.results.filter((r) => r.status === status))
+    : [];
 
   function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -91,6 +133,7 @@ export default function ImportMembers() {
     setFileName(file.name);
     setError("");
     setResults(null);
+    setChosenOrder("");
 
     Papa.parse(file, {
       header: true,
@@ -109,7 +152,7 @@ export default function ImportMembers() {
     setImporting(true);
     setError("");
     try {
-      const res = await api.importMembers(rows);
+      const res = await api.importMembers(rows, dateOrder || "dmy");
       setResults(res);
     } catch (err: any) {
       setError(err.message || "Import failed");
@@ -187,7 +230,23 @@ export default function ImportMembers() {
               …and {rows.length - 5} more
             </p>
           )}
-          <button className="btn-primary" onClick={handleImport} disabled={importing}>
+          {dates.example && (
+            <label className="date-order">
+              This file has dates like <strong>{dates.example.text}</strong>. Which is it?
+              <select value={dateOrder} onChange={(e) => setChosenOrder(e.target.value as DateOrder)}>
+                <option value="" disabled>
+                  Choose…
+                </option>
+                <option value="dmy">{dayAndMonth(dates.example.first, dates.example.second)} (day first)</option>
+                <option value="mdy">{dayAndMonth(dates.example.second, dates.example.first)} (month first)</option>
+              </select>
+            </label>
+          )}
+          <button
+            className="btn-primary"
+            onClick={handleImport}
+            disabled={importing || Boolean(dates.example && !dateOrder)}
+          >
             {importing ? "Importing…" : `Import ${rows.length} members`}
           </button>
         </>
@@ -197,29 +256,28 @@ export default function ImportMembers() {
         <div>
           <p style={{ fontSize: 15, marginBottom: 12 }}>
             <strong>{results.created}</strong> member{results.created === 1 ? "" : "s"} imported
+            {results.skipped > 0 && <span> — {results.skipped} skipped, already in your member list</span>}
             {results.error_count > 0 && <span style={{ color: "var(--danger)" }}> — {results.error_count} row(s) failed</span>}
             .
           </p>
-          {results.error_count > 0 && (
+          {notImported.length > 0 && (
             <div className="table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>
                     <th>Row</th>
                     <th>Name</th>
-                    <th>Error</th>
+                    <th>Why it wasn't imported</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {results.results
-                    .filter((r) => r.status === "error")
-                    .map((r) => (
-                      <tr key={r.row}>
-                        <td>{r.row}</td>
-                        <td>{r.name || "—"}</td>
-                        <td>{r.message}</td>
-                      </tr>
-                    ))}
+                  {notImported.map((r) => (
+                    <tr key={r.row}>
+                      <td>{r.row}</td>
+                      <td>{r.name || "—"}</td>
+                      <td>{r.message}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

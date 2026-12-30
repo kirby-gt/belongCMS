@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
+import { useAuth } from "../AuthContext";
 import AuthImage from "../components/AuthImage";
 import { useToast } from "../components/Toast";
 
@@ -29,6 +30,7 @@ export default function MemberForm() {
   const isEdit = Boolean(id);
   const navigate = useNavigate();
   const { notify } = useToast();
+  const { user } = useAuth();
   const [form, setForm] = useState({ ...emptyForm });
   const [households, setHouseholds] = useState<any[]>([]);
   const [ministries, setMinistries] = useState<any[]>([]);
@@ -158,7 +160,7 @@ export default function MemberForm() {
 
       <div className="page-header">
         <h1>{isEdit ? "Edit member" : "New member"}</h1>
-        {isEdit && !confirmDelete && (
+        {isEdit && user?.role === "admin" && !confirmDelete && (
           <button type="button" className="link-btn danger-link" onClick={() => setConfirmDelete(true)}>
             Delete member
           </button>

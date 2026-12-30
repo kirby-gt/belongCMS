@@ -984,6 +984,18 @@ button:active {
   color: var(--text-muted);
 }
 
+.date-order {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+.date-order select {
+  display: block;
+  max-width: 280px;
+  margin-top: 6px;
+}
+
 /* Dashboard */
 
 .stat-grid {

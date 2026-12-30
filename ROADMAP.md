@@ -25,26 +25,21 @@ it settled. New ideas get added here as a slice rather than built ad hoc.
 | #8 | Release versioning (SemVer, starting at v1.0.0); version shown in the sidebar footer and `GET /health` |
 | #9 | **Slices 1–5 in one PR.** Church team: invites by email, staff/leader/treasurer roles enforced in the API, last-admin guard. Data protection: encrypted backup script (`scripts/backup-db.sh`), login/signup/reset rate limits, member photos served only to the same church. Giving: editable categories, quick batch entry, void-not-delete, loose offerings, building-fund progress, member giving statements. Growth and conversion report. Member profile with notes. Also the **church ledger** (not a planned slice): income and expenses per financial year, with opening and closing balances |
 | #10 | Release v1.1.0 |
+| #12 | Giving card on the Dashboard, shown only to admin and treasurer |
+| #13 | Admin console subscriptions: tick the months a payment covers, extend a trial, cancel; billing history per church |
+| #14 | Removed users, role changes and password resets end sessions at once; a canceled church can't restore itself; the API survives lost database connections |
+| #15 | Release v1.2.0. Import: day-first or month-first dates, much faster, safe to send again. CSV exports can't run formulas. Only admins delete members or change the QR link; people delete their own notes. One service per type per date. Backups include member photos |
 
 Decisions settled by #9: D1, D2, D3, D4, D6, D7 (see Open decisions).
 
 ## Next slices
 
-### Admin console: subscriptions (built, awaiting PR)
-
-- Manage dialog on `/admin`: tick the months a payment covers, extend a trial,
-  cancel, with amount, reference and note.
-- Billing history per church (`subscription_events`). **Schema change**: re-apply
-  `db/schema.sql` before rebuilding on the VPS.
-
 ### Follow-ups from #9
 
-- **Giving card on the Dashboard**, shown only to admin and treasurer. Planned
-  in Slice 4 but not built.
-- **Backups running for real**: schedule `scripts/backup-db.sh` nightly on the
-  VPS with an off-box copy (`RCLONE_REMOTE`), write down the restore steps, and
-  test a restore once. The script shipped in #9; the server setup is still to
-  confirm.
+- **Backups running for real**: nothing is scheduled for Belong on the VPS yet
+  (checked 2026-12-30). Schedule `scripts/backup-db.sh` nightly with an off-box
+  copy (`RCLONE_REMOTE`; rclone isn't installed there). The steps are under
+  "Backups" in README.md, and a restore was tested locally for #15.
 
 ## Later / parked
 

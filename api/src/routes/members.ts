@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import type { PoolClient } from "pg";
 import { query, withTransaction } from "../db.js";
-import type { AuthUser } from "../auth.js";
+import { requireRole, type AuthUser } from "../auth.js";
+import { parseImportDate } from "../importDates.js";
 import { mkdir, writeFile, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import crypto from "node:crypto";
@@ -150,11 +152,11 @@ memberRoutes.get("/:id/profile", async (c) => {
       [id, orgId]
     ),
     query(
-      `select id, author_name, body, created_at
+      `select id, author_name, body, created_at, (author_id = $3 or $4) is true as can_delete
        from member_notes
        where member_id = $1 and organization_id = $2
        order by created_at desc`,
-      [id, orgId]
+      [id, orgId, user.id, user.role === "admin"]
     ),
   ]);
 
@@ -213,21 +215,27 @@ memberRoutes.post("/:id/notes", async (c) => {
   const rows = await query(
     `insert into member_notes (organization_id, member_id, author_id, author_name, body)
      values ($1, $2, $3, $4, $5)
-     returning id, author_name, body, created_at`,
+     returning id, author_name, body, created_at, true as can_delete`,
     [user.organization_id, id, user.id, userRows[0]?.name || "Team member", parsed.data.body]
   );
   return c.json(rows[0], 201);
 });
 
+// People delete their own notes. An admin can delete any, or nobody could remove
+// one whose author has left the team.
 memberRoutes.delete("/:id/notes/:noteId", async (c) => {
-  const orgId = (c.get("user") as AuthUser).organization_id;
+  const user = c.get("user") as AuthUser;
   const id = c.req.param("id");
   const noteId = c.req.param("noteId");
-  const rows = await query<{ id: string }>(
-    "delete from member_notes where id = $1 and member_id = $2 and organization_id = $3 returning id",
-    [noteId, id, orgId]
+  const notes = await query<{ author_id: string | null }>(
+    "select author_id from member_notes where id = $1 and member_id = $2 and organization_id = $3",
+    [noteId, id, user.organization_id]
   );
-  if (!rows[0]) return c.json({ error: "Note not found" }, 404);
+  if (!notes[0]) return c.json({ error: "Note not found" }, 404);
+  if (user.role !== "admin" && notes[0].author_id !== user.id) {
+    return c.json({ error: "Only the person who wrote this note, or an admin, can delete it" }, 403);
+  }
+  await query("delete from member_notes where id = $1 and organization_id = $2", [noteId, user.organization_id]);
   return c.json({ ok: true });
 });
 
@@ -353,7 +361,7 @@ memberRoutes.put("/:id", async (c) => {
   return c.json(updated);
 });
 
-memberRoutes.delete("/:id", async (c) => {
+memberRoutes.delete("/:id", requireRole("admin"), async (c) => {
   const orgId = (c.get("user") as AuthUser).organization_id;
   const id = c.req.param("id");
   const removed = await withTransaction(async (client) => {
@@ -435,22 +443,28 @@ memberRoutes.post("/:id/photo", async (c) => {
 // Bulk import from parsed CSV rows.
 // Each row may include household_name and ministries (comma- or semicolon-separated names)
 // instead of ids — these get resolved/created automatically.
+const cell = z.string().trim().optional().nullable();
 const importRowSchema = z.object({
-  full_name: z.string().min(1),
-  date_of_birth: z.string().optional().nullable(),
-  gender: z.string().optional().nullable(),
-  marital_status: z.string().optional().nullable(),
-  phone: z.string().optional().nullable(),
-  email: z.string().optional().nullable(),
-  address: z.string().optional().nullable(),
-  membership_status: z.string().optional().nullable(),
-  date_joined: z.string().optional().nullable(),
-  baptism_date: z.string().optional().nullable(),
-  occupation: z.string().optional().nullable(),
-  emergency_contact_name: z.string().optional().nullable(),
-  emergency_contact_phone: z.string().optional().nullable(),
-  household_name: z.string().optional().nullable(),
-  ministries: z.string().optional().nullable(), // comma- or semicolon-separated
+  full_name: z.string({ required_error: "Full name is required" }).trim().min(1, "Full name is required"),
+  date_of_birth: cell,
+  gender: cell,
+  marital_status: cell,
+  phone: cell,
+  email: cell,
+  address: cell,
+  membership_status: cell,
+  date_joined: cell,
+  baptism_date: cell,
+  occupation: cell,
+  emergency_contact_name: cell,
+  emergency_contact_phone: cell,
+  household_name: cell,
+  ministries: cell, // comma- or semicolon-separated
+});
+
+const importSchema = z.object({
+  rows: z.array(z.unknown()).min(1),
+  date_order: z.enum(["dmy", "mdy"]).default("dmy"),
 });
 
 const VALID_STATUSES = ["Visitor", "New convert", "Member", "Inactive"];
@@ -464,115 +478,154 @@ const STATUS_ALIASES: Record<string, string> = {
   "leader": "Member",
 };
 
+// Spreadsheets hold "member" and "MEMBER" as often as "Member".
+function matchOption(options: string[], raw: string | null | undefined): string | null {
+  return options.find((option) => option.toLowerCase() === raw?.toLowerCase()) ?? null;
+}
+
 function resolveStatus(raw: string | null | undefined): string {
-  if (raw && VALID_STATUSES.includes(raw)) return raw;
-  const alias = raw && STATUS_ALIASES[raw.trim().toLowerCase()];
-  return alias || "Visitor";
+  return matchOption(VALID_STATUSES, raw) ?? STATUS_ALIASES[raw?.toLowerCase() ?? ""] ?? "Visitor";
 }
 
 // Placeholder text spreadsheets commonly use for "no value" instead of leaving the cell blank.
 const BLANK_TOKENS = new Set(["no household", "none", "n/a", "na", "-", "not applicable"]);
 
-async function resolveHousehold(orgId: string, name: string | null | undefined): Promise<string | null> {
-  if (!name?.trim() || BLANK_TOKENS.has(name.trim().toLowerCase())) return null;
-  const trimmed = name.trim();
-  const existing = await query<{ id: string }>(
-    "select id from households where organization_id = $1 and lower(name) = lower($2)",
-    [orgId, trimmed]
-  );
-  if (existing[0]) return existing[0].id;
-  const created = await query<{ id: string }>(
-    "insert into households (organization_id, name) values ($1, $2) returning id",
-    [orgId, trimmed]
-  );
-  return created[0].id;
-}
-
-async function resolveMinistryIds(orgId: string, namesCsv: string | null | undefined): Promise<string[]> {
-  if (!namesCsv?.trim()) return [];
-  const names = namesCsv.split(/[,;]/).map((n) => n.trim()).filter(Boolean);
-  const ids: string[] = [];
-  for (const name of names) {
-    const existing = await query<{ id: string }>(
-      "select id from ministries where organization_id = $1 and lower(name) = lower($2)",
+// `known` remembers the ids already looked up, so that 5,000 rows sharing a few
+// names don't each search for them again.
+async function findOrCreateByName(
+  client: PoolClient, table: "households" | "ministries", orgId: string, name: string, known: Map<string, string>
+): Promise<string> {
+  const key = `${table}:${name.toLowerCase()}`;
+  let id = known.get(key);
+  if (!id) {
+    const found = await client.query<{ id: string }>(
+      `select id from ${table} where organization_id = $1 and lower(name) = lower($2)`,
       [orgId, name]
     );
-    if (existing[0]) {
-      ids.push(existing[0].id);
-    } else {
-      const created = await query<{ id: string }>(
-        "insert into ministries (organization_id, name) values ($1, $2) returning id",
-        [orgId, name]
-      );
-      ids.push(created[0].id);
-    }
+    const rows = found.rows.length
+      ? found.rows
+      : (await client.query<{ id: string }>(
+          `insert into ${table} (organization_id, name) values ($1, $2) returning id`,
+          [orgId, name]
+        )).rows;
+    id = rows[0].id;
+    known.set(key, id);
   }
-  return ids;
+  return id;
+}
+
+interface ImportIdentity {
+  full_name: string;
+  date_of_birth: string | null;
+  phone?: string | null;
+  email?: string | null;
+}
+
+// Two records with the same key are taken to be the same person.
+function identityKey(m: ImportIdentity): string {
+  return JSON.stringify([m.full_name, m.date_of_birth, m.phone, m.email].map((v) => v?.trim().toLowerCase() || null));
 }
 
 memberRoutes.post("/import", async (c) => {
   const orgId = (c.get("user") as AuthUser).organization_id;
-  const body = await c.req.json();
-  const rows = body.rows as any[];
-  if (!Array.isArray(rows) || rows.length === 0) {
-    return c.json({ error: "No rows provided" }, 400);
-  }
+  const parsed = importSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: "No rows provided" }, 400);
+  const { rows, date_order } = parsed.data;
 
-  const results: { row: number; name?: string; status: "created" | "error"; message?: string }[] = [];
+  const results: { row: number; name?: string; status: "created" | "skipped" | "error"; message?: string }[] = [];
 
-  for (let i = 0; i < rows.length; i++) {
-    const rawRow = rows[i];
-    try {
-      const row = importRowSchema.parse(rawRow);
+  // One transaction, because a commit per statement made 1,000 rows take most of
+  // a minute, and so that a failed import leaves nothing behind. Each row has its
+  // own savepoint, so a bad row still doesn't block the rest.
+  await withTransaction(async (client) => {
+    // One import at a time per church: a retry sent while the first is still
+    // running waits here, then finds that import's members below.
+    await client.query("select 1 from organizations where id = $1 for no key update", [orgId]);
 
-      const gender = VALID_GENDERS.includes(row.gender ?? "") ? row.gender : null;
-      const marital = VALID_MARITAL.includes(row.marital_status ?? "") ? row.marital_status : null;
-      const status = resolveStatus(row.membership_status);
+    // Skipping people who are already members makes it safe to send a file again,
+    // after a dropped connection or to fix the rows that failed.
+    const members = await client.query<ImportIdentity>(
+      `select full_name, to_char(date_of_birth, 'YYYY-MM-DD') as date_of_birth, phone, email
+       from members where organization_id = $1`,
+      [orgId]
+    );
+    const alreadyMembers = new Set(members.rows.map(identityKey));
+    const known = new Map<string, string>();
 
-      const householdId = await resolveHousehold(orgId, row.household_name);
-      const ministryIds = await resolveMinistryIds(orgId, row.ministries);
-
-      const inserted = await query<{ id: string }>(
-        `insert into members
-          (organization_id, full_name, date_of_birth, gender, marital_status, phone, email, address,
-           membership_status, date_joined, baptism_date, occupation,
-           emergency_contact_name, emergency_contact_phone, household_id)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-         returning id`,
-        [
-          orgId, row.full_name, row.date_of_birth || null, gender, marital,
-          row.phone || null, row.email || null, row.address || null, status,
-          row.date_joined || null, row.baptism_date || null, row.occupation || null,
-          row.emergency_contact_name || null, row.emergency_contact_phone || null,
-          householdId,
-        ]
-      );
-
-      await query(
-        `insert into member_status_history (organization_id, member_id, old_status, new_status)
-         values ($1, $2, null, $3)`,
-        [orgId, inserted[0].id, status]
-      );
-
-      for (const ministryId of ministryIds) {
-        await query("insert into member_ministries (member_id, ministry_id) values ($1,$2) on conflict do nothing", [
-          inserted[0].id,
-          ministryId,
-        ]);
+    for (const [i, rawRow] of rows.entries()) {
+      const result = { row: i + 1, name: (rawRow as any)?.full_name };
+      let row: z.infer<typeof importRowSchema>;
+      let dates: { birth: string | null; joined: string | null; baptism: string | null };
+      try {
+        row = importRowSchema.parse(rawRow);
+        dates = {
+          birth: parseImportDate(row.date_of_birth, "Date of birth", date_order),
+          joined: parseImportDate(row.date_joined, "Date joined", date_order),
+          baptism: parseImportDate(row.baptism_date, "Baptism date", date_order),
+        };
+      } catch (err: any) {
+        results.push({ ...result, status: "error", message: err?.errors?.[0]?.message || err?.message || "Unknown error" });
+        continue;
       }
 
-      results.push({ row: i + 1, name: row.full_name, status: "created" });
-    } catch (err: any) {
-      results.push({
-        row: i + 1,
-        name: rawRow?.full_name,
-        status: "error",
-        message: err?.errors?.[0]?.message || err?.message || "Unknown error",
-      });
-    }
-  }
+      if (alreadyMembers.has(identityKey({ ...row, date_of_birth: dates.birth }))) {
+        results.push({ ...result, status: "skipped", message: "Already in your member list" });
+        continue;
+      }
 
-  const created = results.filter((r) => r.status === "created").length;
-  const errors = results.filter((r) => r.status === "error");
-  return c.json({ created, error_count: errors.length, results });
+      await client.query("savepoint import_row");
+      try {
+        const status = resolveStatus(row.membership_status);
+        const household = row.household_name;
+        const householdId = household && !BLANK_TOKENS.has(household.toLowerCase())
+          ? await findOrCreateByName(client, "households", orgId, household, known)
+          : null;
+        const ministryIds: string[] = [];
+        for (const name of (row.ministries ?? "").split(/[,;]/).map((n) => n.trim()).filter(Boolean)) {
+          ministryIds.push(await findOrCreateByName(client, "ministries", orgId, name, known));
+        }
+
+        const inserted = await client.query<{ id: string }>(
+          `insert into members
+            (organization_id, full_name, date_of_birth, gender, marital_status, phone, email, address,
+             membership_status, date_joined, baptism_date, occupation,
+             emergency_contact_name, emergency_contact_phone, household_id)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+           returning id`,
+          [
+            orgId, row.full_name, dates.birth, matchOption(VALID_GENDERS, row.gender),
+            matchOption(VALID_MARITAL, row.marital_status),
+            row.phone || null, row.email || null, row.address || null, status,
+            dates.joined, dates.baptism, row.occupation || null,
+            row.emergency_contact_name || null, row.emergency_contact_phone || null,
+            householdId,
+          ]
+        );
+        const memberId = inserted.rows[0].id;
+
+        await client.query(
+          `insert into member_status_history (organization_id, member_id, old_status, new_status)
+           values ($1, $2, null, $3)`,
+          [orgId, memberId, status]
+        );
+        if (ministryIds.length) {
+          await client.query(
+            `insert into member_ministries (member_id, ministry_id)
+             select $1, unnest($2::uuid[]) on conflict do nothing`,
+            [memberId, ministryIds]
+          );
+        }
+
+        await client.query("release savepoint import_row");
+        results.push({ ...result, status: "created" });
+      } catch (err: any) {
+        await client.query("rollback to savepoint import_row; release savepoint import_row");
+        known.clear(); // may hold a household or ministry that was just undone
+        results.push({ ...result, status: "error", message: err?.message || "Unknown error" });
+      }
+    }
+  });
+
+  const count = (status: string) => results.filter((r) => r.status === status).length;
+  return c.json({ created: count("created"), skipped: count("skipped"), error_count: count("error"), results });
 });

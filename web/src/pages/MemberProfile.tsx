@@ -30,7 +30,7 @@ interface ProfileData {
   household_members: { id: string; full_name: string; membership_status: string; is_head_of_household: boolean; phone: string | null }[];
   recent_attendance: { service_id: string; service_date: string; service_type: string; name: string | null; present: boolean }[];
   status_history: { id: string; old_status: string | null; new_status: string; changed_at: string }[];
-  notes: { id: string; author_name: string; body: string; created_at: string }[];
+  notes: { id: string; author_name: string; body: string; created_at: string; can_delete: boolean }[];
   giving_summary: {
     total: number;
     count: number;
@@ -275,9 +275,11 @@ export default function MemberProfile() {
                 <li key={n.id} className="note-item">
                   <div className="note-meta">
                     <strong>{n.author_name}</strong> · {new Date(n.created_at).toLocaleString()}
-                    <button type="button" className="link-btn danger-link" onClick={() => deleteNote(n.id)}>
-                      Delete
-                    </button>
+                    {n.can_delete && (
+                      <button type="button" className="link-btn danger-link" onClick={() => deleteNote(n.id)}>
+                        Delete
+                      </button>
+                    )}
                   </div>
                   <p>{n.body}</p>
                 </li>
