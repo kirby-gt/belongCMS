@@ -86,6 +86,7 @@ When a route accepts a foreign id from the client that references another tenant
 ### API route/db conventions
 
 - Every route module (`api/src/routes/*.ts`) exports a `Hono()` instance mounted in `api/src/index.ts`; no controller/service layering — request parsing, validation (Zod), and raw SQL live together in the route handler.
+- `requireAuth` uses the JWT only to identify the user, then re-reads them from the DB; that row is what `c.get("user")` returns, so removals and role changes apply immediately. The token also carries `users.session_version`: adding one to that column ends all of the user's sessions (done on password reset and role change).
 - No query builder or ORM: `query<T>(sql, params)` and `withTransaction(fn)` from `api/src/db.ts` wrap `pg` directly. SQL is hand-written with `$N` placeholders; dynamic filter lists are built by pushing into a `conditions`/`params` array pair before joining (see `members.ts` GET `/`).
 - CSV import (`members.ts` `POST /import`) resolves `household_name`/`ministries` strings to ids by find-or-create, and processes rows in a loop reporting per-row success/failure rather than transactional all-or-nothing — a bad row doesn't block the rest. Follow this pattern for any similar bulk-load feature rather than wrapping the whole batch in one transaction.
 - Signup (`api/src/routes/auth.ts`) creates an org + admin user together inside `withTransaction`, resolving slug collisions with a loop inside the transaction to avoid races between concurrent signups with the same church name.

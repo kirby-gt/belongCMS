@@ -27,8 +27,8 @@ declare module "hono" {
   }
 }
 
-export function signToken(user: AuthUser) {
-  return jwt.sign(user, JWT_SECRET, { expiresIn: "7d" });
+export function signToken(user: AuthUser, sessionVersion: number) {
+  return jwt.sign({ ...user, session_version: sessionVersion }, JWT_SECRET, { expiresIn: "7d" });
 }
 
 export async function requireAuth(c: Context, next: Next) {
@@ -36,14 +36,28 @@ export async function requireAuth(c: Context, next: Next) {
   if (!header?.startsWith("Bearer ")) {
     return c.json({ error: "Unauthorized" }, 401);
   }
+  let claims: AuthUser & { session_version?: number };
   try {
-    const token = header.slice(7);
-    const user = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] }) as AuthUser;
-    c.set("user", user);
-    await next();
+    claims = jwt.verify(header.slice(7), JWT_SECRET, { algorithms: ["HS256"] }) as typeof claims;
   } catch {
     return c.json({ error: "Invalid or expired token" }, 401);
   }
+
+  // A token stays valid for 7 days, so it only proves who signed in. Read the user
+  // again for what they may do now: a removed user has no row, and a role change or
+  // password reset moves session_version on. Kept outside the try above so that a
+  // database failure is a 500, not a 401 that would sign everyone out.
+  const rows = await query<AuthUser & { session_version: number }>(
+    "select id, email, role, organization_id, is_superadmin, session_version from users where id = $1",
+    [claims.id]
+  );
+  // Tokens issued before session_version existed count as version 0.
+  if (!rows[0] || rows[0].session_version !== (claims.session_version ?? 0)) {
+    return c.json({ error: "Your session has ended. Please sign in again." }, 401);
+  }
+  const { session_version: _, ...user } = rows[0];
+  c.set("user", user);
+  await next();
 }
 
 // Monthly subscription cycle: an org keeps access until current_period_end plus

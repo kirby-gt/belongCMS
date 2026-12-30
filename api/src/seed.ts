@@ -34,7 +34,8 @@ async function main() {
   await query(
     `insert into users (organization_id, name, email, password_hash, role)
      values ($1, $2, $3, $4, 'admin')
-     on conflict (email) do update set password_hash = excluded.password_hash`,
+     on conflict (email) do update set password_hash = excluded.password_hash,
+       session_version = users.session_version + 1`,
     [organizationId, name, email, hash]
   );
   console.log(`Admin user ready: ${email} (organization: ${orgName})`);
