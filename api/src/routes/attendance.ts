@@ -41,23 +41,16 @@ attendanceRoutes.post("/services", async (c) => {
   const body = serviceSchema.parse(await c.req.json());
   const name = body.name?.trim() || null;
 
-  const existing = await query<{ id: string; name: string | null }>(
-    "select id, name from services where organization_id = $1 and service_date = $2 and service_type = $3",
-    [orgId, body.service_date, body.service_type]
-  );
-  if (existing[0]) {
-    if (name !== null && name !== existing[0].name) {
-      await query("update services set name = $1 where id = $2 and organization_id = $3", [name, existing[0].id, orgId]);
-    }
-    const rows = await query("select * from services where id = $1", [existing[0].id]);
-    return c.json(rows[0]);
-  }
-
+  // One statement, so two people opening the same service at once share it
+  // instead of splitting the attendance between two copies.
   const rows = await query(
-    "insert into services (organization_id, service_date, service_type, name) values ($1, $2, $3, $4) returning *",
+    `insert into services (organization_id, service_date, service_type, name) values ($1, $2, $3, $4)
+     on conflict (organization_id, service_date, service_type)
+       do update set name = coalesce(excluded.name, services.name)
+     returning *`,
     [orgId, body.service_date, body.service_type, name]
   );
-  return c.json(rows[0], 201);
+  return c.json(rows[0]);
 });
 
 attendanceRoutes.get("/services", async (c) => {
@@ -92,12 +85,19 @@ attendanceRoutes.patch("/services/:serviceId", async (c) => {
   }
 
   const setClause = fields.map((f, i) => `${f} = $${i + 3}`).join(", ");
-  const rows = await query(
-    `update services set ${setClause} where id = $1 and organization_id = $2 returning *`,
-    [serviceId, orgId, ...fields.map((f) => patch[f])]
-  );
-  if (!rows[0]) return c.json({ error: "Not found" }, 404);
-  return c.json(rows[0]);
+  try {
+    const rows = await query(
+      `update services set ${setClause} where id = $1 and organization_id = $2 returning *`,
+      [serviceId, orgId, ...fields.map((f) => patch[f])]
+    );
+    if (!rows[0]) return c.json({ error: "Not found" }, 404);
+    return c.json(rows[0]);
+  } catch (err: any) {
+    if (err?.code === "23505") {
+      return c.json({ error: `There is already a ${body.service_type} service on that date` }, 409);
+    }
+    throw err;
+  }
 });
 
 attendanceRoutes.delete("/services/:serviceId", async (c) => {

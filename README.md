@@ -108,6 +108,46 @@ Traefik fetches the cert on first request (~1 min). No container publishes a
 host port in this mode — Traefik reaches `web` over the bridge network, and
 `db`/`api` are internal only.
 
+## Backups
+
+`scripts/backup-db.sh` writes two encrypted files to `backups/`: the database, and
+the uploaded member photos. It keeps 30 days of them.
+
+**Schedule it nightly on the server:**
+
+1. Choose a long passphrase and save it somewhere other than the server, such as a
+   password manager. Without it the backups can't be opened.
+2. Put it in a file only root can read:
+   ```
+   install -m 600 /dev/null /etc/belong-backup.env
+   nano /etc/belong-backup.env      # BACKUP_PASSPHRASE='...'
+   ```
+   To also copy each backup off the server, install and configure
+   [rclone](https://rclone.org), then add `RCLONE_REMOTE='remote:path'`. Without
+   this, losing the server loses the backups too.
+3. Add this line with `crontab -e`, using the path to this repo:
+   ```
+   45 2 * * * set -a; . /etc/belong-backup.env; set +a; /docker/belongcms/scripts/backup-db.sh >> /var/log/belong-backup.log 2>&1
+   ```
+
+**Restore**, from the repo root. This replaces what is in the database now:
+```
+set -a; . /etc/belong-backup.env; set +a
+STAMP=20261230_024500     # from the file names in backups/
+decrypt() { openssl enc -d -aes-256-cbc -pbkdf2 -pass env:BACKUP_PASSPHRASE -in "$1"; }
+
+# Check the files before touching anything. Stop here if this doesn't print "good".
+decrypt backups/belong_$STAMP.sql.gz.enc > restore.sql.gz && gunzip -t restore.sql.gz \
+  && decrypt backups/belong_$STAMP.uploads.tar.enc > restore.tar && tar -tf restore.tar > /dev/null && echo good
+
+docker compose stop web
+gunzip -c restore.sql.gz \
+  | docker compose exec -T db psql -q -U postgres -d church_membership -v ON_ERROR_STOP=1 --single-transaction
+docker compose exec -T api tar -C /app -xf - < restore.tar
+docker compose start web
+```
+Then delete `restore.sql.gz` and `restore.tar`: they aren't encrypted.
+
 ## What's built (v1)
 
 - Member records: personal info, membership status (Visitor / New convert / Member / Inactive), date joined, baptism date, occupation, emergency contact
@@ -115,7 +155,7 @@ host port in this mode — Traefik reaches `web` over the bridge network, and
 - Ministry/department assignment (multi-select per member)
 - Search and filter members by name/status/ministry, with pagination
 - Attendance: create a service by date, check members in/out, view per-service attendance
-- CSV import: bulk-load members from a spreadsheet — download the template from the Import page, fill it in as you digitize paper records, upload. Household and ministry names are matched or created automatically. Failed rows are reported individually so one bad row doesn't block the rest.
+- CSV import: bulk-load members from a spreadsheet — download the template from the Import page, fill it in as you digitize paper records, upload. Household and ministry names are matched or created automatically. Failed rows are reported individually so one bad row doesn't block the rest, and people already in the member list are skipped, so a corrected file can be uploaded again.
 - Reports: attendance summary (with period-over-period comparison), absentee / at-risk list, member directory, birthdays & anniversaries by month, ministry roster — each downloadable as CSV and printable to PDF
 - Role-based login (admin/staff/leader roles exist in the schema; UI currently treats all logged-in users the same — restricting by role in the UI is a natural next step)
 

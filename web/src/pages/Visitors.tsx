@@ -25,7 +25,7 @@ function esc(s: string) {
 }
 
 export default function Visitors() {
-  const { organization, refreshOrganization } = useAuth();
+  const { user, organization, refreshOrganization } = useAuth();
   const { notify } = useToast();
   const [qrDataUrl, setQrDataUrl] = useState("");
   const [tab, setTab] = useState<"new" | "converted" | "dismissed">("new");
@@ -186,17 +186,22 @@ export default function Visitors() {
             <button type="button" onClick={printQr} disabled={!qrDataUrl}>
               Print
             </button>
-            <button type="button" onClick={toggleEnabled}>
-              {enabled ? "Turn intake off" : "Turn intake on"}
-            </button>
-            <button type="button" className="danger" onClick={rotate}>
-              Regenerate link
-            </button>
+            {user?.role === "admin" && (
+              <>
+                <button type="button" onClick={toggleEnabled}>
+                  {enabled ? "Turn intake off" : "Turn intake on"}
+                </button>
+                <button type="button" className="danger" onClick={rotate}>
+                  Regenerate link
+                </button>
+              </>
+            )}
           </div>
 
           {!enabled && (
             <p className="subtitle" style={{ margin: "12px 0 0", color: "var(--danger)" }}>
-              Intake is off — the form won't accept submissions until you turn it back on.
+              Intake is off — the form won't accept submissions until{" "}
+              {user?.role === "admin" ? "you turn" : "an admin turns"} it back on.
             </p>
           )}
         </div>

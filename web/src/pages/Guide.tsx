@@ -54,6 +54,10 @@ export default function Guide() {
               Typing a new household name on the member form creates that household automatically &mdash;
               there's no need to set it up first.
             </li>
+            <li>
+              Only an admin can delete a member. Anyone can delete their own follow-up notes; an admin can
+              delete any note.
+            </li>
           </ul>
         </details>
 
@@ -84,8 +88,8 @@ export default function Guide() {
               <strong>dismiss</strong> it.
             </li>
             <li>
-              You can turn the public check-in link on or off, and rotate it if it's ever shared too
-              widely.
+              An admin can turn the public check-in link on or off, and regenerate it if it's ever shared
+              too widely. Printed QR codes stop working when the link is regenerated.
             </li>
           </ul>
         </details>
@@ -118,7 +122,15 @@ export default function Guide() {
           <ul>
             <li>Download the template, fill it in, and upload it.</li>
             <li>Household and ministry names in the file are matched to existing ones or created as needed.</li>
+            <li>
+              Dates can be written most ways, such as 1985-12-04 or 4 Dec 1985. If the file has dates like
+              04/12/1985, you'll be asked whether the day or the month comes first.
+            </li>
             <li>Rows are processed one by one, so a bad row is reported on its own and doesn't stop the rest.</li>
+            <li>
+              You can fix the rows that failed and upload the whole file again. Anyone already in your member
+              list with the same name, date of birth, phone and email is skipped.
+            </li>
           </ul>
         </details>
 

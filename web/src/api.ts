@@ -141,7 +141,8 @@ export const api = {
     }
     return res.json();
   },
-  importMembers: (rows: any[]) => request("/members/import", { method: "POST", body: JSON.stringify({ rows }) }),
+  importMembers: (rows: any[], date_order: "dmy" | "mdy") =>
+    request("/members/import", { method: "POST", body: JSON.stringify({ rows, date_order }) }),
 
   // Households
   getHouseholds: () => request("/households"),

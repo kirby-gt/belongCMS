@@ -69,9 +69,10 @@ organizationRoutes.post("/subscribe", async (c) => {
 });
 
 // --- Public visitor check-in (QR code) settings ---
+// Admin only: both of these stop every QR code the church has already printed.
 
 // Regenerate the intake token; any previously printed QR code / link stops working.
-organizationRoutes.post("/intake/rotate", async (c) => {
+organizationRoutes.post("/intake/rotate", requireRole("admin"), async (c) => {
   const user = c.get("user") as AuthUser;
   const rows = await query(
     `update organizations set public_intake_token = $2 where id = $1
@@ -83,7 +84,7 @@ organizationRoutes.post("/intake/rotate", async (c) => {
 
 const intakeToggleSchema = z.object({ enabled: z.boolean() });
 
-organizationRoutes.post("/intake/toggle", async (c) => {
+organizationRoutes.post("/intake/toggle", requireRole("admin"), async (c) => {
   const user = c.get("user") as AuthUser;
   const { enabled } = intakeToggleSchema.parse(await c.req.json());
   const rows = await query(
