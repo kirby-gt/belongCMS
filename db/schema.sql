@@ -15,12 +15,22 @@ create table if not exists organizations (
 
 -- Monthly subscription cycle. An active/pending_review org keeps access until
 -- current_period_end + a grace window; verifying a payment advances this by a
--- month. Backfill existing paid orgs so this migration doesn't lock them out.
-alter table organizations add column if not exists current_period_end timestamptz;
-
-update organizations
-  set current_period_end = now() + interval '1 month'
-  where plan_status in ('active', 'pending_review') and current_period_end is null;
+-- month. Orgs that were already paid when the column is first added get one month
+-- so this migration doesn't lock them out. That backfill must run only then: this
+-- file is re-applied on deploys, and a later null just means "has never paid".
+do $$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = current_schema()
+      and table_name = 'organizations' and column_name = 'current_period_end'
+  ) then
+    alter table organizations add column current_period_end timestamptz;
+    update organizations
+      set current_period_end = now() + interval '1 month'
+      where plan_status in ('active', 'pending_review');
+  end if;
+end $$;
 
 create table if not exists households (
   id uuid primary key default gen_random_uuid(),
@@ -377,3 +387,24 @@ from contributions c
 join contribution_categories cat on cat.id = c.category_id and cat.organization_id = c.organization_id
 where c.voided_at is null
 group by c.organization_id, c.received_on, c.category_id, cat.name;
+
+-- Platform-operator billing history: one row per verified payment, trial
+-- extension or cancellation. organizations holds only the current state, so this
+-- is the only record of which months were paid for, with what reference, by whom.
+create table if not exists subscription_events (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references organizations(id) on delete cascade,
+  event_type text not null check (event_type in ('payment', 'trial_extension', 'cancellation')),
+  months integer,                   -- payment only
+  days integer,                     -- trial_extension only
+  period_start timestamptz,
+  period_end timestamptz,
+  amount numeric(12,2) check (amount >= 0),
+  reference text,
+  note text,
+  actor_id uuid references users(id) on delete set null,
+  actor_email text,                 -- kept if the user is later removed; null = CLI
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_subscription_events_org on subscription_events(organization_id, created_at desc);

@@ -1,4 +1,5 @@
 import { pool, query } from "./db.js";
+import { SubscriptionError, activateOrganization } from "./subscriptions.js";
 
 async function main() {
   const identifier = process.argv[2];
@@ -22,27 +23,16 @@ async function main() {
     process.exit(1);
   }
 
-  // Mirror POST /admin/organizations/:id/activate: mark active and advance the
-  // monthly period (a null current_period_end would otherwise fail orgHasAccess).
-  const rows = await query<{ name: string; current_period_end: string }>(
-    `update organizations
-     set plan_status = 'active',
-         subscribed_at = coalesce(subscribed_at, now()),
-         current_period_end = greatest(current_period_end, now()) + interval '1 month'
-     where id = $1
-     returning name, current_period_end`,
-    [orgId]
-  );
-
-  if (!rows[0]) {
-    console.error(`No organization found with id ${orgId}`);
-    await pool.end();
-    process.exit(1);
+  try {
+    const org = await activateOrganization(orgId, { months: 1, note: "Activated from the command line" });
+    console.log(
+      `Subscription activated for "${org.name}" (${orgId}); paid through ${org.current_period_end.toISOString()}`
+    );
+  } catch (err) {
+    if (!(err instanceof SubscriptionError)) throw err;
+    console.error(`${err.message}: ${orgId}`);
+    process.exitCode = 1;
   }
-
-  console.log(
-    `Subscription activated for "${rows[0].name}" (${orgId}); paid through ${rows[0].current_period_end}`
-  );
   await pool.end();
 }
 

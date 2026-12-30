@@ -95,11 +95,21 @@ export const api = {
   // Platform super-admin (cross-tenant subscription management).
   getAdminOrganizations: (status = "") =>
     request(`/admin/organizations${status ? `?status=${status}` : ""}`),
-  activateOrg: (id: string, months = 1) =>
-    request(`/admin/organizations/${id}/activate`, { method: "POST", body: JSON.stringify({ months }) }),
-  extendOrgTrial: (id: string, days: number) =>
-    request(`/admin/organizations/${id}/extend-trial`, { method: "POST", body: JSON.stringify({ days }) }),
-  cancelOrg: (id: string) => request(`/admin/organizations/${id}/cancel`, { method: "POST" }),
+  getOrgSubscription: (id: string) => request(`/admin/organizations/${id}/subscription`),
+  activateOrg: (
+    id: string,
+    data: {
+      months: number;
+      expected_period_end: string | null;
+      amount: number | null;
+      reference: string;
+      note: string;
+    }
+  ) => request(`/admin/organizations/${id}/activate`, { method: "POST", body: JSON.stringify(data) }),
+  extendOrgTrial: (id: string, data: { days: number; note: string }) =>
+    request(`/admin/organizations/${id}/extend-trial`, { method: "POST", body: JSON.stringify(data) }),
+  cancelOrg: (id: string, note: string) =>
+    request(`/admin/organizations/${id}/cancel`, { method: "POST", body: JSON.stringify({ note }) }),
 
   // Members
   getMembers: (params: Record<string, string> = {}) =>

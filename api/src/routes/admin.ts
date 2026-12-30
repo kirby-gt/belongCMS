@@ -1,6 +1,13 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { query } from "../db.js";
+import {
+  NEXT_PERIOD_START,
+  SubscriptionError,
+  activateOrganization,
+  cancelOrganization,
+  extendTrial,
+} from "../subscriptions.js";
 
 // Platform-operator tier. Mounted behind requireAuth + requireSuperAdmin in
 // index.ts. Unlike every other route module, these queries are intentionally
@@ -57,72 +64,104 @@ async function updatedOrg(id: string) {
   return rows[0] ?? null;
 }
 
-const activateSchema = z.object({ months: z.number().int().min(1).max(24).default(1) });
+// Maps a SubscriptionError to its status; anything else is a real failure.
+function subscriptionFailure(c: Context, err: unknown) {
+  if (err instanceof SubscriptionError) return c.json({ error: err.message }, err.status);
+  throw err;
+}
 
-// POST /admin/organizations/:id/activate { months? } — verify a payment: mark
-// active and extend the paid-through date by `months` (default 1).
-//   - A lapsed / never-activated org starts its month(s) from now (payment
-//     receipt), via greatest(current_period_end, now()).
-//   - An org still inside a paid period stacks the new months on top of its
-//     existing end date, so paying early or paying several months ahead never
-//     loses days.
+adminRoutes.use("/organizations/:id/*", async (c, next) => {
+  if (!z.string().uuid().safeParse(c.req.param("id")).success) {
+    return c.json({ error: "Organization not found" }, 404);
+  }
+  await next();
+});
+
+// GET /admin/organizations/:id/subscription — what the Manage dialog needs: the
+// org, the next 12 billable months (computed here so the dates shown are exactly
+// the ones activation will write), and the billing history.
+adminRoutes.get("/organizations/:id/subscription", async (c) => {
+  const id = c.req.param("id");
+  const org = await updatedOrg(id);
+  if (!org) return c.json({ error: "Organization not found" }, 404);
+
+  const [periods, events] = await Promise.all([
+    query(
+      `select n as months,
+              ${NEXT_PERIOD_START} + make_interval(months => n - 1) as period_start,
+              ${NEXT_PERIOD_START} + make_interval(months => n) as period_end
+       from organizations o, generate_series(1, 12) n
+       where o.id = $1 order by n`,
+      [id]
+    ),
+    query(
+      `select id, event_type, months, days, period_start, period_end, amount::float8 as amount,
+              reference, note, actor_email, created_at
+       from subscription_events where organization_id = $1
+       order by created_at desc`,
+      [id]
+    ),
+  ]);
+  return c.json({ organization: org, periods, events });
+});
+
+const note = z.string().trim().max(500).nullish();
+
+const activateSchema = z.object({
+  months: z.number().int().min(1).max(24).default(1),
+  expected_period_end: z.string().datetime().nullable().optional(),
+  amount: z.number().min(0).max(99_999_999).nullish(),
+  reference: z.string().trim().max(200).nullish(),
+  note,
+});
+
+// POST /admin/organizations/:id/activate — verify a payment: mark active and
+// extend the paid-through date by `months` (see activateOrganization).
 adminRoutes.post("/organizations/:id/activate", async (c) => {
   const id = c.req.param("id");
-  let months = 1;
-  try {
-    // Body is optional; treat a missing/empty body as { months: 1 }.
-    const raw = await c.req.json().catch(() => ({}));
-    months = activateSchema.parse(raw ?? {}).months;
-  } catch {
-    return c.json({ error: "months must be a whole number between 1 and 24" }, 400);
+  // Body is optional; treat a missing/empty body as { months: 1 }.
+  const parsed = activateSchema.safeParse((await c.req.json().catch(() => null)) ?? {});
+  if (!parsed.success) {
+    const field = parsed.error.issues[0]?.path[0];
+    return c.json(
+      { error: field === "months" ? "months must be a whole number between 1 and 24" : `Invalid ${String(field ?? "request")}` },
+      400
+    );
   }
-
-  const rows = await query<{ id: string }>(
-    `update organizations
-     set plan_status = 'active',
-         subscribed_at = coalesce(subscribed_at, now()),
-         current_period_end = greatest(current_period_end, now()) + make_interval(months => $2::int)
-     where id = $1
-     returning id`,
-    [id, months]
-  );
-  if (!rows[0]) return c.json({ error: "Organization not found" }, 404);
+  const { expected_period_end, ...payment } = parsed.data;
+  try {
+    await activateOrganization(id, { ...payment, expectedPeriodEnd: expected_period_end, actor: c.get("user") });
+  } catch (err) {
+    return subscriptionFailure(c, err);
+  }
   return c.json(await updatedOrg(id));
 });
 
-const extendSchema = z.object({ days: z.number().int().min(1).max(90) });
+const extendSchema = z.object({ days: z.number().int().min(1).max(90), note });
 
-// POST /admin/organizations/:id/extend-trial { days } — push trial_ends_at out
-// and put the org back into 'trialing'. Extends from whichever is later: the
-// current end date or now.
+// POST /admin/organizations/:id/extend-trial { days, note? } — push trial_ends_at
+// out from whichever is later: the current end date or now.
 adminRoutes.post("/organizations/:id/extend-trial", async (c) => {
   const id = c.req.param("id");
-  let body: z.infer<typeof extendSchema>;
+  const parsed = extendSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "days must be a whole number between 1 and 90" }, 400);
   try {
-    body = extendSchema.parse(await c.req.json());
-  } catch {
-    return c.json({ error: "days must be a whole number between 1 and 90" }, 400);
+    await extendTrial(id, { ...parsed.data, actor: c.get("user") });
+  } catch (err) {
+    return subscriptionFailure(c, err);
   }
-
-  const rows = await query<{ id: string }>(
-    `update organizations
-     set trial_ends_at = greatest(trial_ends_at, now()) + make_interval(days => $2::int),
-         plan_status = 'trialing'
-     where id = $1
-     returning id`,
-    [id, body.days]
-  );
-  if (!rows[0]) return c.json({ error: "Organization not found" }, 404);
   return c.json(await updatedOrg(id));
 });
 
-// POST /admin/organizations/:id/cancel — stop access at the next gate check.
+// POST /admin/organizations/:id/cancel { note? } — stop access at the next gate check.
 adminRoutes.post("/organizations/:id/cancel", async (c) => {
   const id = c.req.param("id");
-  const rows = await query<{ id: string }>(
-    "update organizations set plan_status = 'canceled' where id = $1 returning id",
-    [id]
-  );
-  if (!rows[0]) return c.json({ error: "Organization not found" }, 404);
+  const parsed = z.object({ note }).safeParse((await c.req.json().catch(() => null)) ?? {});
+  if (!parsed.success) return c.json({ error: "Invalid note" }, 400);
+  try {
+    await cancelOrganization(id, { note: parsed.data.note, actor: c.get("user") });
+  } catch (err) {
+    return subscriptionFailure(c, err);
+  }
   return c.json(await updatedOrg(id));
 });
