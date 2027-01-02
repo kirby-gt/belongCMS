@@ -76,7 +76,7 @@ teamRoutes.post("/invites", async (c) => {
   ]);
 
   const inviteUrl = `${APP_URL}/accept-invite?token=${rawToken}`;
-  let emailSent = true;
+  let emailSent = Boolean(process.env.RESEND_API_KEY); // without a key, sendEmail only logs it
   try {
     await sendEmail({
       to: email,
@@ -93,7 +93,8 @@ teamRoutes.post("/invites", async (c) => {
     console.error(`[team] failed to send invite email to ${email}:`, err);
   }
 
-  return c.json({ ...inviteRows[0], email_sent: emailSent, invite_url: process.env.RESEND_API_KEY ? undefined : inviteUrl }, 201);
+  // If it wasn't emailed, the admin needs the link to pass on themselves.
+  return c.json({ ...inviteRows[0], email_sent: emailSent, invite_url: emailSent ? undefined : inviteUrl }, 201);
 });
 
 teamRoutes.delete("/invites/:id", async (c) => {
