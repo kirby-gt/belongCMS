@@ -1,9 +1,10 @@
 import { Outlet, Link } from "react-router-dom";
 import { useAuth } from "./AuthContext";
+import { seesFinance } from "./roles";
 import { hasAccess } from "./subscription";
 
 export default function SubscriptionGate() {
-  const { organization, orgLoading, orgError, refreshOrganization } = useAuth();
+  const { user, organization, orgLoading, orgError, refreshOrganization } = useAuth();
 
   if (orgLoading) {
     return <div className="page">Loading…</div>;
@@ -26,9 +27,12 @@ export default function SubscriptionGate() {
 
   if (hasAccess(organization)) return <Outlet />;
 
+  const canPay = seesFinance(user?.role);
   let statusText: string;
   if (organization.plan_status === "pending_review") {
     statusText = "We're verifying your payment. This usually only takes a short while — check back soon.";
+  } else if (!canPay) {
+    statusText = "Your church's subscription has ended. Ask your church's admin or treasurer to renew it.";
   } else if (organization.current_period_end) {
     statusText =
       "Your subscription has lapsed. Submit your latest payment reference so we can verify it and restore access.";
@@ -42,9 +46,11 @@ export default function SubscriptionGate() {
         <img src="/logo.png" alt="Belong" className="login-logo" />
         <h1>Subscription required</h1>
         <p className="subtitle">{statusText}</p>
-        <Link to="/billing" className="btn-primary">
-          Go to billing
-        </Link>
+        {canPay && (
+          <Link to="/billing" className="btn-primary">
+            Go to billing
+          </Link>
+        )}
       </div>
     </div>
   );

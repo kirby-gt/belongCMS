@@ -64,8 +64,9 @@ test("import, delete permissions and shared services", { skip: !process.env.TEST
         "insert into users(name,email,password_hash,organization_id,role) values ($1,$2,'disabled',$3,$1) returning *",
         [role, `${randomUUID()}@example.test`, orgId]
       ))[0];
-    const [admin, staff, leader, outsider] = [
-      await addUser("admin"), await addUser("staff"), await addUser("leader"), await addUser("admin", other.id),
+    const [admin, secretary, treasurer, staff, leader, outsider] = [
+      await addUser("admin"), await addUser("secretary"), await addUser("treasurer"), await addUser("staff"),
+      await addUser("leader"), await addUser("admin", other.id),
     ];
 
     const app = new Hono();
@@ -161,9 +162,9 @@ test("import, delete permissions and shared services", { skip: !process.env.TEST
       }
     });
 
-    await t.test("only an admin deletes members or changes the QR code", async () => {
+    await t.test("only an admin or secretary deletes members or changes the QR code", async () => {
       const { id } = await member("Before");
-      for (const user of [staff, leader]) {
+      for (const user of [treasurer, staff, leader]) {
         assert.equal((await call(user, "DELETE", `/members/${id}`)).status, 403);
         assert.equal((await call(user, "POST", "/organizations/intake/rotate")).status, 403);
         assert.equal((await call(user, "POST", "/organizations/intake/toggle", { enabled: false })).status, 403);
@@ -176,6 +177,12 @@ test("import, delete permissions and shared services", { skip: !process.env.TEST
       assert.equal(await member("Before"), undefined);
       assert.notEqual((await call(admin, "POST", "/organizations/intake/rotate")).body.public_intake_token, "t1");
       assert.equal((await call(admin, "POST", "/organizations/intake/toggle", { enabled: false })).body.public_intake_enabled, false);
+
+      const last = await member("Last");
+      assert.equal((await call(secretary, "DELETE", `/members/${last.id}`)).status, 200);
+      assert.equal(await member("Last"), undefined);
+      assert.equal((await call(secretary, "POST", "/organizations/intake/rotate")).status, 200);
+      assert.equal((await call(secretary, "POST", "/organizations/intake/toggle", { enabled: true })).body.public_intake_enabled, true);
     });
 
     await t.test("people delete their own notes, and an admin deletes any", async () => {

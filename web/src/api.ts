@@ -1,3 +1,5 @@
+import type { InviteRole } from "./roles";
+
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3001";
 
 function getToken() {
@@ -66,10 +68,10 @@ export const api = {
 
   // Team management (admin only)
   getTeam: () => request("/team"),
-  createTeamInvite: (data: { name: string; email: string; role: "staff" | "leader" | "treasurer" }) =>
+  createTeamInvite: (data: { name: string; email: string; role: InviteRole }) =>
     request("/team/invites", { method: "POST", body: JSON.stringify(data) }),
   revokeTeamInvite: (id: string) => request(`/team/invites/${id}`, { method: "DELETE" }),
-  updateTeamUserRole: (id: string, role: "staff" | "leader" | "treasurer") =>
+  updateTeamUserRole: (id: string, role: InviteRole) =>
     request(`/team/users/${id}`, { method: "PATCH", body: JSON.stringify({ role }) }),
   removeTeamUser: (id: string) => request(`/team/users/${id}`, { method: "DELETE" }),
 

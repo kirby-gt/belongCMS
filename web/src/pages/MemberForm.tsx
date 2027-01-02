@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../AuthContext";
+import { managesRecords } from "../roles";
 import AuthImage from "../components/AuthImage";
 import { useToast } from "../components/Toast";
 
@@ -160,7 +161,7 @@ export default function MemberForm() {
 
       <div className="page-header">
         <h1>{isEdit ? "Edit member" : "New member"}</h1>
-        {isEdit && user?.role === "admin" && !confirmDelete && (
+        {isEdit && managesRecords(user?.role) && !confirmDelete && (
           <button type="button" className="link-btn danger-link" onClick={() => setConfirmDelete(true)}>
             Delete member
           </button>

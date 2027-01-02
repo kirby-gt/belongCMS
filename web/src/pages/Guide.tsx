@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { useAuth } from "../AuthContext";
+import { INVITE_ROLES } from "../roles";
 
 export default function Guide() {
   const { user } = useAuth();
@@ -55,7 +56,7 @@ export default function Guide() {
               there's no need to set it up first.
             </li>
             <li>
-              Only an admin can delete a member. Anyone can delete their own follow-up notes; an admin can
+              Only an admin or secretary can delete a member. Anyone can delete their own follow-up notes; an admin can
               delete any note.
             </li>
           </ul>
@@ -88,7 +89,7 @@ export default function Guide() {
               <strong>dismiss</strong> it.
             </li>
             <li>
-              An admin can turn the public check-in link on or off, and regenerate it if it's ever shared
+              An admin or secretary can turn the public check-in link on or off, and regenerate it if it's ever shared
               too widely. Printed QR codes stop working when the link is regenerated.
             </li>
           </ul>
@@ -163,11 +164,24 @@ export default function Guide() {
         </details>
 
         <details>
+          <summary>Team roles</summary>
+          <p>The admin invites people from the Team page and chooses what each one can do:</p>
+          <ul>
+            {INVITE_ROLES.map((r) => (
+              <li key={r.value}>
+                <strong>{r.label}</strong> &mdash; {r.description}
+              </li>
+            ))}
+            <li>Only the admin can manage the team and change church settings.</li>
+          </ul>
+        </details>
+
+        <details>
           <summary>Billing &amp; subscription</summary>
           <p>Belong is a monthly subscription that starts with a free trial.</p>
           <ul>
             <li>
-              Pay by MMG mobile money, then submit the transaction reference on the{" "}
+              The admin or treasurer pays by MMG mobile money, then submits the transaction reference on the{" "}
               <Link to="/billing">Billing</Link> page.
             </li>
             <li>Your account keeps working while a submitted payment is being verified.</li>

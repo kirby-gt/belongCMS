@@ -361,7 +361,7 @@ memberRoutes.put("/:id", async (c) => {
   return c.json(updated);
 });
 
-memberRoutes.delete("/:id", requireRole("admin"), async (c) => {
+memberRoutes.delete("/:id", requireRole("admin", "secretary"), async (c) => {
   const orgId = (c.get("user") as AuthUser).organization_id;
   const id = c.req.param("id");
   const removed = await withTransaction(async (client) => {

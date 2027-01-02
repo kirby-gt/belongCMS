@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../AuthContext";
+import { seesFinance } from "../roles";
 import { parseDateOnly } from "../format";
 import GivingCard from "../components/GivingCard";
 import StatCard from "../components/charts/StatCard";
@@ -60,7 +61,7 @@ function formatBirthday(b: { next_birthday: string; days_until: number }) {
 
 export default function Dashboard() {
   const { user } = useAuth();
-  const canSeeGiving = user?.role === "admin" || user?.role === "treasurer";
+  const canSeeGiving = seesFinance(user?.role);
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [error, setError] = useState("");
   const [checklistDismissed, setChecklistDismissed] = useState(

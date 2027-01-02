@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Navigate, Outlet, NavLink, Link, useLocation } from "react-router-dom";
 import { useAuth } from "./AuthContext";
+import { seesFinance } from "./roles";
 import { renewalState } from "./subscription";
 import ThemeToggle from "./components/ThemeToggle";
 import { APP_VERSION } from "./version";
@@ -165,7 +166,6 @@ const FINANCE: NavItem[] = [
 const SECONDARY: NavItem[] = [
   { to: "/members/import", label: "Import", icon: icons.import },
   { to: "/guide", label: "Guide", icon: icons.guide },
-  { to: "/billing", label: "Billing", icon: icons.billing },
 ];
 
 export default function ProtectedRoute() {
@@ -190,12 +190,13 @@ export default function ProtectedRoute() {
   const renewal = renewalState(organization);
   const fmtDue = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-  const canSeeFinance = user.role === "admin" || user.role === "treasurer";
+  const canSeeFinance = seesFinance(user.role);
   const isAdmin = user.role === "admin";
 
   const secondary = [
     ...(isAdmin ? [{ to: "/team", label: "Team", icon: icons.team }] : []),
     ...SECONDARY,
+    ...(canSeeFinance ? [{ to: "/billing", label: "Billing", icon: icons.billing }] : []),
     ...(user.is_superadmin ? [{ to: "/admin", label: "Admin", icon: icons.admin }] : []),
   ];
 
@@ -273,19 +274,19 @@ export default function ProtectedRoute() {
         {showTrialBanner && organization && (
           <div className="trial-banner">
             {daysLeft(organization.trial_ends_at)} day{daysLeft(organization.trial_ends_at) === 1 ? "" : "s"} left in your
-            free trial. <Link to="/billing">Subscribe now</Link>
+            free trial.{canSeeFinance && <> <Link to="/billing">Subscribe now</Link></>}
           </div>
         )}
         {renewal.phase === "upcoming" && (
           <div className="trial-banner">
             Your subscription is due {renewal.daysUntilDue === 0 ? "today" : `in ${renewal.daysUntilDue} day${renewal.daysUntilDue === 1 ? "" : "s"}`} ({fmtDue(renewal.dueDate)}).{" "}
-            <Link to="/billing">Pay & submit your reference</Link>
+            {canSeeFinance ? <Link to="/billing">Pay & submit your reference</Link> : "Ask your admin or treasurer to renew it."}
           </div>
         )}
         {renewal.phase === "grace" && (
           <div className="trial-banner trial-banner-urgent">
             Your subscription was due {renewal.daysOverdue === 0 ? "today" : `${renewal.daysOverdue} day${renewal.daysOverdue === 1 ? "" : "s"} ago`}. Access ends in {renewal.daysLeft} day{renewal.daysLeft === 1 ? "" : "s"} unless payment is verified.{" "}
-            <Link to="/billing">Pay now</Link>
+            {canSeeFinance ? <Link to="/billing">Pay now</Link> : "Ask your admin or treasurer to renew it."}
           </div>
         )}
 

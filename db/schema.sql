@@ -233,34 +233,6 @@ where not exists (select 1 from member_status_history h where h.member_id = m.id
 alter table organizations add column if not exists currency text not null default 'GYD';
 alter table organizations add column if not exists fiscal_year_start_month integer not null default 9;
 
--- Expand users.role to support 'treasurer' alongside admin/staff/leader.
-do $$
-declare
-  cname text;
-begin
-  select conname into cname
-  from pg_constraint
-  where conrelid = 'users'::regclass
-    and contype = 'c'
-    and pg_get_constraintdef(oid) like '%role%';
-  if cname is not null and not exists (
-    select 1 from pg_constraint
-    where conrelid = 'users'::regclass
-      and contype = 'c'
-      and pg_get_constraintdef(oid) like '%treasurer%'
-  ) then
-    execute format('alter table users drop constraint %I', cname);
-  end if;
-  if not exists (
-    select 1 from pg_constraint
-    where conrelid = 'users'::regclass
-      and contype = 'c'
-      and pg_get_constraintdef(oid) like '%treasurer%'
-  ) then
-    alter table users add constraint users_role_check check (role in ('admin', 'staff', 'leader', 'treasurer'));
-  end if;
-end $$;
-
 -- Team invitations (Slice 1). Raw invite tokens are emailed once; only the
 -- SHA-256 hash is stored in the database.
 create table if not exists team_invites (
@@ -275,6 +247,14 @@ create table if not exists team_invites (
   accepted_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+-- The full list of roles. The checks written in the create statements above are
+-- older and shorter. Only the admin created at signup has 'admin', so an invite
+-- can't grant it.
+alter table users drop constraint if exists users_role_check,
+  add constraint users_role_check check (role in ('admin', 'secretary', 'treasurer', 'staff', 'leader'));
+alter table team_invites drop constraint if exists team_invites_role_check,
+  add constraint team_invites_role_check check (role in ('secretary', 'treasurer', 'staff', 'leader'));
 
 create index if not exists idx_team_invites_org on team_invites(organization_id);
 create index if not exists idx_team_invites_email on team_invites(lower(email));

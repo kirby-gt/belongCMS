@@ -23,17 +23,22 @@ test("access ends when it should, and a lost connection doesn't stop the API", {
   const { teamRoutes } = await import("./routes/team.js");
   const { givingRoutes } = await import("./routes/giving.js");
   const { organizationRoutes } = await import("./routes/organizations.js");
+  const { ledgerRoutes } = await import("./routes/ledger.js");
+  const { memberRoutes } = await import("./routes/members.js");
   const sql = readFileSync(process.env.TEST_SCHEMA_FILE || new URL("../../db/schema.sql", import.meta.url), "utf8");
   await query("create schema " + schema);
   try {
     await pool.query(sql);
+    await pool.query(sql); // it is re-applied on every deploy
     const app = new Hono();
     app.route("/auth", authRoutes);
-    for (const path of ["/team/*", "/organizations/*", "/giving/*"]) app.use(path, requireAuth);
+    for (const path of ["/team/*", "/organizations/*", "/giving/*", "/ledger/*", "/members/*"]) app.use(path, requireAuth);
     app.use("/giving/*", requireActiveOrg);
     app.route("/team", teamRoutes);
     app.route("/organizations", organizationRoutes);
     app.route("/giving", givingRoutes);
+    app.route("/ledger", ledgerRoutes);
+    app.route("/members", memberRoutes);
     const status = async (method: string, path: string, token: string, body?: unknown) =>
       (await app.request(path, {
         method,
@@ -57,6 +62,42 @@ test("access ends when it should, and a lost connection doesn't stop the API", {
     await t.test("a token issued before session_version existed still works", async () => {
       const { token: _, ...claims } = admin;
       assert.equal(await status("GET", "/giving/givers", jwt.sign(claims, process.env.JWT_SECRET!)), 200);
+    });
+
+    await t.test("a secretary joins by invite and sees everything but the finances", async () => {
+      const email = `${randomUUID()}@example.test`;
+      const invite = await app.request("/team/invites", {
+        method: "POST",
+        headers: { authorization: "Bearer " + admin.token },
+        body: JSON.stringify({ name: "Sec", email, role: "secretary" }),
+      });
+      const inviteToken = new URL((await invite.json()).invite_url).searchParams.get("token");
+      const accepted = await app.request("/auth/accept-invite", {
+        method: "POST",
+        body: JSON.stringify({ token: inviteToken, password: "secretary-password" }),
+      });
+      const { token, user } = await accepted.json();
+      assert.equal(user.role, "secretary");
+
+      const [member] = await query("insert into members(organization_id,full_name) values ($1,'Giver') returning id", [org.id]);
+      const profile = async (as: string) =>
+        (await app.request(`/members/${member.id}/profile`, { headers: { authorization: "Bearer " + as } })).json();
+      assert.equal((await profile(token)).giving_summary, null);
+      assert.notEqual((await profile(admin.token)).giving_summary, null);
+
+      for (const [method, path, body] of [
+        ["GET", "/giving/givers"], ["GET", "/giving/categories"], ["GET", "/ledger"],
+        ["POST", "/organizations/subscribe", { payment_reference: "x" }],
+        ["PATCH", "/organizations/settings", { currency: "USD" }],
+        ["GET", "/team"], ["POST", "/team/invites", { name: "Me", email: "me@example.test", role: "treasurer" }],
+        ["PATCH", `/team/users/${user.id}`, { role: "treasurer" }],
+      ] as const) {
+        assert.equal(await status(method, path, token, body), 403, `${method} ${path}`);
+      }
+      for (const role of ["staff", "leader"]) {
+        assert.equal(await status("POST", "/organizations/subscribe", (await addUser(role)).token, { payment_reference: "x" }), 403);
+      }
+      assert.equal(await status("POST", "/team/invites", admin.token, { name: "X", email: "x@example.test", role: "admin" }), 400);
     });
 
     await t.test("a removed user is locked out at once", async () => {

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useAuth } from "../AuthContext";
 import { api } from "../api";
-import { renewalState } from "../subscription";
+import { hasAccess, renewalState } from "../subscription";
 import { useToast } from "../components/Toast";
 
 function daysLeft(trialEndsAt: string) {
@@ -35,9 +35,11 @@ export default function Billing() {
 
   const trialActive = organization.plan_status === "trialing" && new Date(organization.trial_ends_at) > new Date();
   const renewal = renewalState(organization);
+  // A church that never renewed is still "active" in the database.
+  const lapsed = organization.plan_status === "active" && !hasAccess(organization);
   // Open the payment form whenever they're not fully paid-and-current: not active,
-  // or active but within the 5-day-before / 5-day-grace renewal window.
-  const showPaymentForm = organization.plan_status !== "active" || renewal.phase !== "none";
+  // lapsed, or active but within the 5-day-before / 5-day-grace renewal window.
+  const showPaymentForm = organization.plan_status !== "active" || lapsed || renewal.phase !== "none";
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -58,13 +60,21 @@ export default function Billing() {
     <div className="page">
       <div className="page-header">
         <h1>Billing</h1>
-        <span className={`badge badge-${organization.plan_status.replace("_", "-")}`}>
-          {statusLabel[organization.plan_status] || organization.plan_status}
+        <span className={`badge badge-${lapsed ? "canceled" : organization.plan_status.replace("_", "-")}`}>
+          {lapsed ? "Ended" : statusLabel[organization.plan_status] || organization.plan_status}
         </span>
       </div>
 
       <div className="member-form">
-        {organization.plan_status === "active" && (
+        {lapsed && (
+          <p>
+            Your subscription ended
+            {organization.current_period_end ? ` on ${fmtDate(organization.current_period_end)}` : ""}. Pay below to
+            get access back. Your records are still here.
+          </p>
+        )}
+
+        {organization.plan_status === "active" && !lapsed && (
           <p>
             Your subscription is active
             {organization.subscribed_at ? ` since ${new Date(organization.subscribed_at).toLocaleDateString()}` : ""}.

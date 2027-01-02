@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import QRCode from "qrcode";
 import { api } from "../api";
 import { useAuth } from "../AuthContext";
+import { managesRecords } from "../roles";
 import ContactLinks from "../components/ContactLinks";
 import { useToast } from "../components/Toast";
 
@@ -186,7 +187,7 @@ export default function Visitors() {
             <button type="button" onClick={printQr} disabled={!qrDataUrl}>
               Print
             </button>
-            {user?.role === "admin" && (
+            {managesRecords(user?.role) && (
               <>
                 <button type="button" onClick={toggleEnabled}>
                   {enabled ? "Turn intake off" : "Turn intake on"}
@@ -201,7 +202,7 @@ export default function Visitors() {
           {!enabled && (
             <p className="subtitle" style={{ margin: "12px 0 0", color: "var(--danger)" }}>
               Intake is off — the form won't accept submissions until{" "}
-              {user?.role === "admin" ? "you turn" : "an admin turns"} it back on.
+              {managesRecords(user?.role) ? "you turn" : "an admin or secretary turns"} it back on.
             </p>
           )}
         </div>

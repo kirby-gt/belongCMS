@@ -1,11 +1,12 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
 import { api } from "./api";
+import type { Role } from "./roles";
 
 export interface User {
   id: string;
   name: string;
   email: string;
-  role: "admin" | "staff" | "leader" | "treasurer";
+  role: Role;
   organization_id: string;
   is_superadmin?: boolean;
 }
