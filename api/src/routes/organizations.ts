@@ -28,7 +28,8 @@ const subscribeSchema = z.object({
   payment_reference: z.string().min(1),
 });
 
-organizationRoutes.post("/subscribe", async (c) => {
+// The same people who see the church's finances.
+organizationRoutes.post("/subscribe", requireRole("admin", "treasurer"), async (c) => {
   const user = c.get("user") as AuthUser;
   const body = subscribeSchema.parse(await c.req.json());
 
@@ -69,10 +70,10 @@ organizationRoutes.post("/subscribe", async (c) => {
 });
 
 // --- Public visitor check-in (QR code) settings ---
-// Admin only: both of these stop every QR code the church has already printed.
+// Limited to these roles because both stop every QR code the church has already printed.
 
 // Regenerate the intake token; any previously printed QR code / link stops working.
-organizationRoutes.post("/intake/rotate", requireRole("admin"), async (c) => {
+organizationRoutes.post("/intake/rotate", requireRole("admin", "secretary"), async (c) => {
   const user = c.get("user") as AuthUser;
   const rows = await query(
     `update organizations set public_intake_token = $2 where id = $1
@@ -84,7 +85,7 @@ organizationRoutes.post("/intake/rotate", requireRole("admin"), async (c) => {
 
 const intakeToggleSchema = z.object({ enabled: z.boolean() });
 
-organizationRoutes.post("/intake/toggle", requireRole("admin"), async (c) => {
+organizationRoutes.post("/intake/toggle", requireRole("admin", "secretary"), async (c) => {
   const user = c.get("user") as AuthUser;
   const { enabled } = intakeToggleSchema.parse(await c.req.json());
   const rows = await query(

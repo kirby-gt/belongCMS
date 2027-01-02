@@ -11,7 +11,7 @@ if (JWT_SECRET.length < 32 || JWT_SECRET === "change-this-secret-in-production")
   );
 }
 
-export type UserRole = "admin" | "staff" | "leader" | "treasurer";
+export type UserRole = "admin" | "secretary" | "treasurer" | "staff" | "leader";
 
 export interface AuthUser {
   id: string;

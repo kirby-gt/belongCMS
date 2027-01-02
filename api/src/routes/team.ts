@@ -8,11 +8,13 @@ import { hashToken } from "./auth.js";
 
 export const teamRoutes = new Hono();
 
-// Admin-only team management (enforced server-side).
+// Admin only, including for a secretary: anyone who can invite could give
+// themselves a second login as treasurer and see the finances.
 teamRoutes.use("*", requireRole("admin"));
 
 const APP_URL = process.env.APP_URL || "http://localhost:5173";
 const INVITE_DAYS = 7;
+const inviteRole = z.enum(["secretary", "treasurer", "staff", "leader"]);
 
 teamRoutes.get("/", async (c) => {
   const orgId = (c.get("user") as AuthUser).organization_id;
@@ -21,7 +23,7 @@ teamRoutes.get("/", async (c) => {
       `select id, name, email, role, created_at
        from users
        where organization_id = $1
-       order by case role when 'admin' then 0 when 'treasurer' then 1 when 'staff' then 2 else 3 end, name asc`,
+       order by array_position(array['admin', 'secretary', 'treasurer', 'staff', 'leader'], role), name asc`,
       [orgId]
     ),
     query(
@@ -38,7 +40,7 @@ teamRoutes.get("/", async (c) => {
 const inviteSchema = z.object({
   name: z.string().trim().min(1).max(120),
   email: z.string().trim().toLowerCase().email(),
-  role: z.enum(["staff", "leader", "treasurer"]),
+  role: inviteRole,
 });
 
 teamRoutes.post("/invites", async (c) => {
@@ -108,9 +110,7 @@ teamRoutes.delete("/invites/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-const rolePatchSchema = z.object({
-  role: z.enum(["staff", "leader", "treasurer"]),
-});
+const rolePatchSchema = z.object({ role: inviteRole });
 
 teamRoutes.patch("/users/:id", async (c) => {
   const caller = c.get("user") as AuthUser;

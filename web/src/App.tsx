@@ -52,7 +52,9 @@ function App() {
               <Route path="/accept-invite" element={<AcceptInvite />} />
               <Route path="/welcome/:token" element={<VisitorCheckin />} />
               <Route element={<ProtectedRoute />}>
-                <Route path="/billing" element={<Billing />} />
+                <Route element={<RoleRoute roles={["admin", "treasurer"]} />}>
+                  <Route path="/billing" element={<Billing />} />
+                </Route>
                 <Route path="/guide" element={<Guide />} />
                 <Route element={<RoleRoute roles={["admin"]} />}>
                   <Route path="/team" element={<Team />} />

@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
 import { useAuth } from "../AuthContext";
 import { useToast } from "../components/Toast";
+import { INVITE_ROLES, type InviteRole, type Role } from "../roles";
 
 interface TeamUser {
   id: string;
   name: string;
   email: string;
-  role: "admin" | "staff" | "leader" | "treasurer";
+  role: Role;
   created_at: string;
 }
 
@@ -15,17 +16,14 @@ interface TeamInvite {
   id: string;
   name: string;
   email: string;
-  role: "staff" | "leader" | "treasurer";
+  role: InviteRole;
   expires_at: string;
   created_at: string;
 }
 
-const ROLE_LABELS: Record<string, string> = {
-  admin: "Admin (full access)",
-  treasurer: "Treasurer (members + giving & ledger)",
-  staff: "Staff (members, attendance, visitors)",
-  leader: "Leader (ministry view)",
-};
+const roleOptions = INVITE_ROLES.map((r) => (
+  <option key={r.value} value={r.value}>{r.label}</option>
+));
 
 export default function Team() {
   const { user } = useAuth();
@@ -37,7 +35,7 @@ export default function Team() {
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<"staff" | "leader" | "treasurer">("staff");
+  const [role, setRole] = useState<InviteRole>("staff");
   const [inviting, setInviting] = useState(false);
   const [lastInviteUrl, setLastInviteUrl] = useState("");
 
@@ -87,7 +85,7 @@ export default function Team() {
     }
   }
 
-  async function changeRole(id: string, nextRole: "staff" | "leader" | "treasurer") {
+  async function changeRole(id: string, nextRole: InviteRole) {
     try {
       await api.updateTeamUserRole(id, nextRole);
       notify("Role updated");
@@ -115,7 +113,7 @@ export default function Team() {
       </div>
 
       <p className="subtitle" style={{ marginTop: -8, marginBottom: 20 }}>
-        Invite staff, ministry leaders, or your treasurer. Only <strong>Admin</strong> and <strong>Treasurer</strong>{" "}
+        Invite your secretary, treasurer, staff or ministry leaders. Only <strong>Admin</strong> and <strong>Treasurer</strong>{" "}
         accounts can see giving and ledger records — enforced on the server.
       </p>
 
@@ -126,15 +124,17 @@ export default function Team() {
         <form className="inline-form" onSubmit={sendInvite} style={{ marginTop: 12 }}>
           <input placeholder="Full name" value={name} onChange={(e) => setName(e.target.value)} required />
           <input type="email" placeholder="Email address" value={email} onChange={(e) => setEmail(e.target.value)} required />
-          <select value={role} onChange={(e) => setRole(e.target.value as any)}>
-            <option value="staff">Staff</option>
-            <option value="treasurer">Treasurer</option>
-            <option value="leader">Leader</option>
+          <select value={role} onChange={(e) => setRole(e.target.value as InviteRole)} aria-label="Role">
+            {roleOptions}
           </select>
           <button type="submit" className="btn-primary" disabled={inviting}>
             {inviting ? "Sending…" : "Send invite"}
           </button>
         </form>
+        <p className="subtitle" style={{ margin: 0 }}>
+          <strong>{INVITE_ROLES.find((r) => r.value === role)?.label}:</strong>{" "}
+          {INVITE_ROLES.find((r) => r.value === role)?.description}
+        </p>
         {lastInviteUrl && (
           <div className="qr-link-row" style={{ marginTop: 12 }}>
             <code>{lastInviteUrl}</code>
@@ -176,16 +176,15 @@ export default function Team() {
                   <td>{u.email}</td>
                   <td>
                     {u.role === "admin" ? (
-                      <span className="badge badge-active">{ROLE_LABELS.admin}</span>
+                      <span className="badge badge-active">Admin (full access)</span>
                     ) : (
                       <select
                         value={u.role}
-                        onChange={(e) => changeRole(u.id, e.target.value as any)}
+                        onChange={(e) => changeRole(u.id, e.target.value as InviteRole)}
+                        aria-label={`Role for ${u.name}`}
                         style={{ minWidth: 130, maxWidth: 240 }}
                       >
-                        <option value="staff">Staff</option>
-                        <option value="treasurer">Treasurer</option>
-                        <option value="leader">Leader</option>
+                        {roleOptions}
                       </select>
                     )}
                   </td>
