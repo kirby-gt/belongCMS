@@ -29,6 +29,7 @@ it settled. New ideas get added here as a slice rather than built ad hoc.
 | #13 | Admin console subscriptions: tick the months a payment covers, extend a trial, cancel; billing history per church |
 | #14 | Removed users, role changes and password resets end sessions at once; a canceled church can't restore itself; the API survives lost database connections |
 | #15 | Release v1.2.0. Import: day-first or month-first dates, much faster, safe to send again. CSV exports can't run formulas. Only admins delete members or change the QR link; people delete their own notes. One service per type per date. Backups include member photos |
+| #16 | Release v1.2.1. Team invites: the name and email boxes were too narrow to use; if the invite email fails, the admin gets the link to pass on |
 
 Decisions settled by #9: D1, D2, D3, D4, D6, D7 (see Open decisions).
 

@@ -68,7 +68,7 @@ export default function Team() {
       setName("");
       setEmail("");
       if (res.invite_url) setLastInviteUrl(res.invite_url);
-      notify(res.email_sent ? "Invitation emailed" : "Invite created (email not configured — copy link below)");
+      notify(res.invite_url ? "Invite created, but not emailed. Copy the link and send it to them." : "Invitation emailed");
       load();
     } catch (err: any) {
       setError(err?.message || "Could not send invite");
@@ -181,7 +181,7 @@ export default function Team() {
                       <select
                         value={u.role}
                         onChange={(e) => changeRole(u.id, e.target.value as any)}
-                        style={{ maxWidth: 240 }}
+                        style={{ minWidth: 130, maxWidth: 240 }}
                       >
                         <option value="staff">Staff</option>
                         <option value="treasurer">Treasurer</option>

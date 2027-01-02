@@ -663,15 +663,22 @@ button:active {
 }
 
 /* Simple "add a thing" row: one or two inputs plus a submit button, used by
-   the Ministries and Households pages. */
+   the Ministries, Households, Giving and Team pages. Wraps when there's no room. */
 .inline-form {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 18px;
 }
 
 .inline-form input {
-  flex: 1;
+  flex: 1 1 200px;
+  margin-bottom: 0;
+}
+
+/* Without its own width, a select's default 100% squeezes the inputs to nothing. */
+.inline-form select {
+  flex: 0 0 150px;
   margin-bottom: 0;
 }
 
